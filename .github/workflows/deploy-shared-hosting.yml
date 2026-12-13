@@ -108,37 +108,38 @@ jobs:
           fi
 
           lftp_script=$(mktemp)
-          cat << LFTPEOF > "$lftp_script"
-          set cmd:fail-exit yes
-          set dns:order "inet"
-          set net:timeout 25
-          set net:max-retries 2
-          set ftp:passive-mode yes
-          set ftp:ssl-allow yes
-          set ftp:ssl-protect-data yes
-          set ssl:verify-certificate no
-
-          open -u "$FTP_USER_CLEAN","$FTP_PASS_CLEAN" "$FTP_SERVER_CLEAN"
-          pwd
-
-          echo "Deploying public_html -> $FTP_PUBLIC_DIR"
-          mirror --reverse --delete --no-perms --parallel=2 --verbose \
-            --exclude '^\.well-known/' \
-            --exclude '^cgi-bin/' \
-            --exclude '^storage/' \
-            --exclude '^error_log$' \
-            ./deploy-stage/public_html "$FTP_PUBLIC_DIR"
-
-          echo "Deploying assya-app -> $FTP_APP_DIR"
-          mirror --reverse --delete --no-perms --parallel=2 --verbose \
-            --exclude '^\.env$' \
-            --exclude '^\.env\.' \
-            --exclude '^storage/' \
-            --exclude '^bootstrap/cache/.*\.php$' \
-            ./deploy-stage/assya-app "$FTP_APP_DIR"
-
-          bye
-          LFTPEOF
+          python3 - << 'PYEOF' > "$lftp_script"
+          import os
+          def q(s: str) -> str:
+              return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+          server = os.environ['FTP_SERVER'].strip()
+          user = os.environ['FTP_USERNAME'].strip()
+          pw = os.environ['FTP_PASSWORD'].rstrip('\r\n')
+          pub_dir = (os.environ.get('FTP_PUBLIC_DIR') or '/public_html').strip()
+          app_dir = (os.environ.get('FTP_APP_DIR') or '/assya-app').strip()
+          print('\n'.join([
+              'set cmd:fail-exit yes',
+              'set dns:order "inet"',
+              'set net:timeout 25',
+              'set net:max-retries 2',
+              'set ftp:passive-mode yes',
+              'set ftp:ssl-allow yes',
+              'set ftp:ssl-force yes',
+              'set ftp:ssl-protect-data yes',
+              'set ssl:verify-certificate no',
+              f'open -u {q(user)},{q(pw)} {q(server)}',
+              'pwd',
+              f'echo "Deploying public_html -> {pub_dir}"',
+              'mirror --reverse --delete --no-perms --parallel=2 --verbose '
+              "--exclude '^\\.well-known/' --exclude '^cgi-bin/' --exclude '^storage/' --exclude '^error_log$' "
+              f'./deploy-stage/public_html {q(pub_dir)}',
+              f'echo "Deploying assya-app -> {app_dir}"',
+              'mirror --reverse --delete --no-perms --parallel=2 --verbose '
+              "--exclude '^\\.env$' --exclude '^\\.env\\.' --exclude '^storage/' --exclude '^bootstrap/cache/.*\\.php$' "
+              f'./deploy-stage/assya-app {q(app_dir)}',
+              'bye',
+          ]))
+          PYEOF
 
           if ! lftp -f "$lftp_script" 2>&1 | tee /tmp/lftp.log; then
             LAST_ERR=$(tail -n 6 /tmp/lftp.log | tr '\n' ' ')
