@@ -93,25 +93,34 @@ jobs:
           FTP_PUBLIC_DIR: ${{ secrets.FTP_PUBLIC_DIR || '/public_html' }}
           FTP_APP_DIR: ${{ secrets.FTP_APP_DIR || '/assya-app' }}
         run: |
+          set -o pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
           FTP_SERVER_CLEAN=$(printf '%s' "$FTP_SERVER" | tr -d '\r\n ')
           FTP_USER_CLEAN=$(printf '%s' "$FTP_USERNAME" | tr -d '\r\n ')
           FTP_PASS_CLEAN=$(printf '%s' "$FTP_PASSWORD" | tr -d '\r\n')
-          printf 'machine %s\nlogin %s\npassword %s\n' "$FTP_SERVER_CLEAN" "$FTP_USER_CLEAN" "$FTP_PASS_CLEAN" > ~/.netrc
-          chmod 600 ~/.netrc
 
-          lftp "ftp://$FTP_SERVER_CLEAN" <<EOF
+          echo "Cek DNS IPv4 & koneksi TCP port 21 ke $FTP_SERVER_CLEAN..."
+          getent ahostsv4 "$FTP_SERVER_CLEAN" || true
+          if ! timeout 10 bash -c "exec 3<>/dev/tcp/$FTP_SERVER_CLEAN/21"; then
+            echo "::error::Tidak bisa membuka port 21 ke $FTP_SERVER_CLEAN (firewall atau DNS/Cloudflare). Coba ubah Secret FTP_SERVER ke cartenz.iixcp.rumahweb.net."
+            exit 1
+          fi
+
+          lftp_script=$(mktemp)
+          cat << LFTPEOF > "$lftp_script"
           set cmd:fail-exit yes
           set dns:order "inet"
           set net:timeout 25
-          set net:max-retries 3
+          set net:max-retries 2
           set ftp:passive-mode yes
           set ftp:ssl-allow yes
-          set ftp:ssl-force yes
           set ftp:ssl-protect-data yes
           set ssl:verify-certificate no
 
+          open -u "$FTP_USER_CLEAN","$FTP_PASS_CLEAN" "$FTP_SERVER_CLEAN"
           pwd
+
           echo "Deploying public_html -> $FTP_PUBLIC_DIR"
           mirror --reverse --delete --no-perms --parallel=2 --verbose \
             --exclude '^\.well-known/' \
@@ -129,5 +138,12 @@ jobs:
             ./deploy-stage/assya-app "$FTP_APP_DIR"
 
           bye
-          EOF
-          rm -f ~/.netrc
+          LFTPEOF
+
+          if ! lftp -f "$lftp_script" 2>&1 | tee /tmp/lftp.log; then
+            LAST_ERR=$(tail -n 6 /tmp/lftp.log | tr '\n' ' ')
+            echo "::error::lftp gagal: $LAST_ERR"
+            rm -f "$lftp_script"
+            exit 1
+          fi
+          rm -f "$lftp_script"
