@@ -14,7 +14,8 @@ interface IntegrationsViewProps {
 interface SweetpewRow { id: string; store_name: string; location_name: string | null; status: string; progress_percent: number; web_url: string | null; }
 interface BulkImportErrorRow { id: string; row_number: number; error_message: string; }
 interface BulkImportJobRow { id: string; moduleKey: string; sourceFilename: string; totalRows: number; importedCount: number; rejectedCount: number; status: string; submittedAt: string; errors: BulkImportErrorRow[]; }
-interface SatusehatLogRow { id: string; resource_type: string; local_entity_id: string; ihs_resource_id: string; status: string; synced_at: string; }
+interface SatusehatLogRow { id: string; resource_type: string; local_entity_id: string; ihs_resource_id: string | null; status: string; error_detail?: string | null; synced_at: string | null; }
+interface SatusehatConfigState { environment: 'SIMULATION' | 'STAGING' | 'PRODUCTION'; organizationId: string; authBaseUrl: string; fhirBaseUrl: string; isActive: boolean; hasCredentials: boolean; }
 
 export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, customers, liveConnected, onRefresh }) => {
   const [stores, setStores] = useState<SweetpewRow[]>([]);
@@ -30,19 +31,32 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
   const [shLogs, setShLogs] = useState<SatusehatLogRow[]>([]);
   const [shSubAccountId, setShSubAccountId] = useState(() => customers[0]?.subAccounts[0]?.id ?? '');
   const [shResourceType, setShResourceType] = useState<'PATIENT' | 'PRACTITIONER' | 'ENCOUNTER' | 'CONDITION'>('PATIENT');
+  const [shConfig, setShConfig] = useState<SatusehatConfigState>({
+    environment: 'SIMULATION',
+    organizationId: '',
+    authBaseUrl: 'https://api-satusehat-stg.dto.kemkes.go.id/oauth2/v1',
+    fhirBaseUrl: 'https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1',
+    isActive: false,
+    hasCredentials: false,
+  });
+  const [shClientId, setShClientId] = useState('');
+  const [shClientSecret, setShClientSecret] = useState('');
+  const [shNotice, setShNotice] = useState<string | null>(null);
 
   const allSubAccounts = customers.flatMap((c) => c.subAccounts.map((sa) => ({ id: sa.id, label: `${sa.name} (${c.fullName})`, ihs: sa.satusehatIhsId })));
 
   const loadAll = async () => {
     if (!liveConnected) return;
-    const [rows, jobs, logs] = await Promise.all([
+    const [rows, jobs, logs, cfg] = await Promise.all([
       api.get<SweetpewRow[]>('/integrations/sweetpew'),
       api.get<BulkImportJobRow[]>('/bulk-imports'),
       api.get<SatusehatLogRow[]>('/integrations/satusehat'),
+      api.get<SatusehatConfigState>('/integrations/satusehat/config'),
     ]);
     setStores(rows);
     setImportJobs(jobs);
     setShLogs(logs);
+    setShConfig(cfg);
   };
 
   useEffect(() => {
@@ -66,9 +80,33 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
     e.preventDefault();
     const targetId = shSubAccountId || allSubAccounts[0]?.id;
     if (!targetId || !liveConnected) return;
-    await api.post('/integrations/satusehat/sync', { subAccountId: targetId, resourceType: shResourceType });
+    setShNotice(null);
+    try {
+      const res = await api.post<{ ihsResourceId: string; mode?: string }>('/integrations/satusehat/sync', { subAccountId: targetId, resourceType: shResourceType });
+      setShNotice(`Sync berhasil (${res.mode || 'LIVE'}): ${res.ihsResourceId}`);
+    } catch (err) {
+      setShNotice(err instanceof Error ? err.message : 'Sync SATUSEHAT gagal');
+    }
     await loadAll();
     if (onRefresh) await onRefresh();
+  };
+
+  const handleSaveSatusehatConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveConnected) return;
+    await api.put('/integrations/satusehat/config', {
+      environment: shConfig.environment,
+      organizationId: shConfig.organizationId,
+      authBaseUrl: shConfig.authBaseUrl,
+      fhirBaseUrl: shConfig.fhirBaseUrl,
+      clientId: shClientId || null,
+      clientSecret: shClientSecret || null,
+      isActive: shConfig.isActive,
+    });
+    setShClientId('');
+    setShClientSecret('');
+    setShNotice('Konfigurasi OAuth2 SATUSEHAT tersimpan.');
+    await loadAll();
   };
 
   const downloadCsvSample = () => {
@@ -99,8 +137,25 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Sweetpew, SATUSEHAT &amp; Impor Massal</h1>
-        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Kelola koneksi storefront Sweetpew, log sinkronisasi SATUSEHAT, dan histori impor massal.</p>
+        <h1 className="text-2xl font-bold tracking-tight">Sweetpew, Booking Online, SATUSEHAT &amp; Impor Massal</h1>
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Kelola portal booking online publik, koneksi Sweetpew, kredensial SATUSEHAT FHIR OAuth2, dan impor massal.</p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-emerald-50/70 px-5 py-4" style={{ borderColor: 'var(--border-default)' }}>
+        <div>
+          <div className="text-sm font-bold text-emerald-950">Portal Booking Online Publik (Tanpa Login)</div>
+          <div className="text-xs text-emerald-800">Bagikan URL ini ke pasien agar booking masuk otomatis ke tab <strong>Antrean Pasien -&gt; Online</strong>: <code className="rounded bg-white px-2 py-0.5 font-mono">#/Booking/assya-clinic</code></div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}/#/Booking/assya-clinic`); setShNotice('Tautan portal booking disalin ke clipboard.'); }}
+            className="rounded-xl border border-emerald-700 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800"
+          >
+            Salin Tautan
+          </button>
+          <a href="#/Booking/assya-clinic" className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white">Buka Portal</a>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -150,7 +205,31 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-2xl border bg-white p-5 space-y-4" style={{ borderColor: 'var(--border-default)' }}>
-          <div className="flex items-center gap-2 font-bold text-sm"><HeartPulse className="h-4 w-4 text-emerald-700" /> Sinkronisasi SATUSEHAT FHIR</div>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-sm"><HeartPulse className="h-4 w-4 text-emerald-700" /> Sinkronisasi SATUSEHAT FHIR</div>
+            <StatusPill status={shConfig.isActive && shConfig.environment !== 'SIMULATION' ? 'ACTIVE' : 'PENDING'} customLabel={shConfig.environment} />
+          </div>
+          {shNotice && <div className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">{shNotice}</div>}
+          <form onSubmit={handleSaveSatusehatConfig} className="space-y-2 rounded-xl border bg-slate-50/70 p-3 text-xs" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="font-bold text-slate-700">Konfigurasi OAuth2 SATUSEHAT Kemenkes</div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select value={shConfig.environment} onChange={(e) => setShConfig({ ...shConfig, environment: e.target.value as SatusehatConfigState['environment'] })} className="rounded-lg border bg-white px-2.5 py-1.5">
+                <option value="SIMULATION">SIMULATION (Sandbox Lokal)</option>
+                <option value="STAGING">STAGING (api-satusehat-stg)</option>
+                <option value="PRODUCTION">PRODUCTION (api-satusehat)</option>
+              </select>
+              <input placeholder="Organization ID" value={shConfig.organizationId} onChange={(e) => setShConfig({ ...shConfig, organizationId: e.target.value })} className="rounded-lg border bg-white px-2.5 py-1.5" />
+              <input placeholder="Client ID (isi untuk ubah)" value={shClientId} onChange={(e) => setShClientId(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5" />
+              <input type="password" placeholder="Client Secret (isi untuk ubah)" value={shClientSecret} onChange={(e) => setShClientSecret(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5" />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 font-semibold text-slate-700">
+                <input type="checkbox" checked={shConfig.isActive} onChange={(e) => setShConfig({ ...shConfig, isActive: e.target.checked })} />
+                Aktifkan Live OAuth2 + FHIR ({shConfig.hasCredentials ? 'Kredensial tersimpan' : 'Belum ada kredensial'})
+              </label>
+              <button type="submit" className="rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-white">Simpan Konfigurasi</button>
+            </div>
+          </form>
           <form onSubmit={handleSatusehatSync} className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
             <select value={shSubAccountId || allSubAccounts[0]?.id} onChange={(e) => setShSubAccountId(e.target.value)} className="rounded-xl border px-3 py-2 sm:col-span-2">
               {allSubAccounts.map((sa) => (
@@ -174,7 +253,14 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
                 {shLogs.map((l) => (
-                  <tr key={l.id}><td className="px-3 py-2 font-semibold">{l.resource_type}</td><td className="px-3 py-2 tabular-nums text-teal-700">{l.ihs_resource_id}</td><td className="px-3 py-2"><StatusPill status="ACTIVE" customLabel={l.status} /></td></tr>
+                  <tr key={l.id}>
+                    <td className="px-3 py-2 font-semibold">{l.resource_type}</td>
+                    <td className="px-3 py-2 tabular-nums text-teal-700">{l.ihs_resource_id || '-'}</td>
+                    <td className="px-3 py-2">
+                      <StatusPill status={l.status === 'SYNCED' ? 'ACTIVE' : 'PENDING'} customLabel={l.status} />
+                      {l.error_detail && <div className="mt-0.5 text-[10px] text-slate-500">{l.error_detail}</div>}
+                    </td>
+                  </tr>
                 ))}
                 {shLogs.length === 0 && <tr><td colSpan={3} className="px-3 py-6 text-center text-slate-400">Belum ada riwayat sinkronisasi SATUSEHAT.</td></tr>}
               </tbody>

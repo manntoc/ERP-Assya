@@ -12,10 +12,12 @@ use App\Domains\SVC\Controllers\ServiceController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
-    Route::post('/auth/login', [AuthIamController::class, 'login']);
-    Route::post('/auth/refresh', [AuthIamController::class, 'refresh']);
-    Route::get('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterShow']);
-    Route::post('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterSubmit']);
+    Route::post('/auth/login', [AuthIamController::class, 'login'])->middleware('throttle:auth-login');
+    Route::post('/auth/refresh', [AuthIamController::class, 'refresh'])->middleware('throttle:auth-login');
+    Route::get('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterShow'])->middleware('throttle:public-portal');
+    Route::post('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterSubmit'])->middleware('throttle:public-portal');
+    Route::get('/public/online-booking/{slug}', [CalendarController::class, 'publicBookingShow'])->middleware('throttle:public-portal');
+    Route::post('/public/online-booking/{slug}', [CalendarController::class, 'publicBookingSubmit'])->middleware('throttle:public-portal');
 
     Route::middleware('jwt.auth')->group(function () {
         Route::get('/auth/me', [AuthIamController::class, 'me']);
@@ -31,6 +33,8 @@ Route::prefix('v1')->group(function () {
         Route::put('/iam/security-groups/{groupId}/permissions', [AuthIamController::class, 'updateSecurityGroupPermissions'])->middleware('rbac:IAM,security_group,CONFIGURE');
         Route::delete('/iam/security-groups/{groupId}', [AuthIamController::class, 'destroySecurityGroup'])->middleware('rbac:IAM,security_group,DELETE');
         Route::get('/audit-logs', [AuthIamController::class, 'auditLogs'])->middleware('rbac:IAM,audit_log,READ');
+        Route::get('/audit-logs/export', [AuthIamController::class, 'exportAuditLogsCsv'])->middleware('rbac:IAM,audit_log,EXPORT');
+        Route::get('/system/backup-export', [DashboardReportController::class, 'exportTenantBackup'])->middleware('rbac:IAM,backup,EXPORT');
 
         Route::get('/staff', [AuthIamController::class, 'staffIndex'])->middleware('rbac:IAM,staff,READ');
         Route::post('/staff', [AuthIamController::class, 'staffStore'])->middleware('rbac:IAM,staff,CREATE');
@@ -142,8 +146,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/products', [ProductInventoryController::class, 'store'])->middleware('rbac:INV,product,CREATE');
         Route::put('/products/{productId}', [ProductInventoryController::class, 'update'])->middleware('rbac:INV,product,UPDATE');
         Route::post('/products/{productId}/generate-variants', [ProductInventoryController::class, 'generateVariants'])->middleware('rbac:INV,product,CREATE');
-        Route::post('/products/{productId}/adjust-stock', [ProductInventoryController::class, 'adjustStock'])->middleware('rbac:INV,product,UPDATE');
-        Route::post('/products/{productId}/split-stock', [ProductInventoryController::class, 'splitStock'])->middleware('rbac:INV,product,UPDATE');
+        Route::post('/products/{productId}/adjust-stock', [ProductInventoryController::class, 'adjustStock'])->middleware(['rbac:INV,product,UPDATE', 'idempotent']);
+        Route::post('/products/{productId}/split-stock', [ProductInventoryController::class, 'splitStock'])->middleware(['rbac:INV,product,UPDATE', 'idempotent']);
         Route::get('/products/{productId}/price-rules', [ProductInventoryController::class, 'priceRules'])->middleware('rbac:INV,product,READ');
         Route::post('/products/{productId}/price-rules', [ProductInventoryController::class, 'storePriceRule'])->middleware('rbac:INV,product,UPDATE');
         Route::delete('/products/{productId}/price-rules/{ruleId}', [ProductInventoryController::class, 'destroyPriceRule'])->middleware('rbac:INV,product,UPDATE');
@@ -178,7 +182,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/restock-orders/{restockId}', [ProductInventoryController::class, 'showRestockOrder']);
         Route::post('/restock-orders', [ProductInventoryController::class, 'storeRestockOrder']);
         Route::put('/restock-orders/{restockId}', [ProductInventoryController::class, 'updateRestockOrder']);
-        Route::post('/restock-orders/{restockId}/receive', [ProductInventoryController::class, 'receiveRestock'])->middleware('rbac:INV,restock,APPROVE');
+        Route::post('/restock-orders/{restockId}/receive', [ProductInventoryController::class, 'receiveRestock'])->middleware(['rbac:INV,restock,APPROVE', 'idempotent']);
         Route::get('/product-batches', [ProductInventoryController::class, 'batches']);
         Route::get('/stock-ledger', [ProductInventoryController::class, 'stockLedger']);
         Route::get('/product-notes', [ProductInventoryController::class, 'notes']);
@@ -246,23 +250,24 @@ Route::prefix('v1')->group(function () {
         Route::delete('/message-templates/{templateId}', [CalendarController::class, 'destroyMessageTemplate']);
         Route::get('/messaging-channels', [CalendarController::class, 'messagingChannels']);
         Route::put('/messaging-channels', [CalendarController::class, 'updateMessagingChannel']);
+        Route::post('/reminders/run-due', [DashboardReportController::class, 'runDueReminders'])->middleware('rbac:CAL,reminder,CREATE');
 
         // Finance: Invoices, Quotations, Credit Notes, Expenses (5 tabs) & Tax Rates
         Route::get('/sales-invoices', [FinanceController::class, 'index'])->middleware('rbac:FIN,sale,READ');
-        Route::post('/sales-invoices', [FinanceController::class, 'store'])->middleware('rbac:FIN,sale,CREATE');
+        Route::post('/sales-invoices', [FinanceController::class, 'store'])->middleware(['rbac:FIN,sale,CREATE', 'idempotent']);
         Route::delete('/sales-invoices/{invoiceId}', [FinanceController::class, 'destroy'])->middleware('rbac:FIN,sale,DELETE');
-        Route::post('/sales-invoices/{invoiceId}/payments', [FinanceController::class, 'recordPayment'])->middleware('rbac:FIN,sale,CREATE');
+        Route::post('/sales-invoices/{invoiceId}/payments', [FinanceController::class, 'recordPayment'])->middleware(['rbac:FIN,sale,CREATE', 'idempotent']);
 
         Route::get('/quotations', [FinanceController::class, 'quotations']);
         Route::post('/quotations', [FinanceController::class, 'storeQuotation']);
         Route::post('/quotations/{quotationId}/convert', [FinanceController::class, 'convertQuotation']);
 
         Route::get('/credit-notes', [FinanceController::class, 'creditNotes']);
-        Route::post('/credit-notes', [FinanceController::class, 'issueCreditNote'])->middleware('rbac:FIN,credit_note,APPROVE');
+        Route::post('/credit-notes', [FinanceController::class, 'issueCreditNote'])->middleware(['rbac:FIN,credit_note,APPROVE', 'idempotent']);
 
-        Route::get('/expenses', [FinanceController::class, 'expenses']);
-        Route::post('/expenses', [FinanceController::class, 'storeExpense']);
-        Route::patch('/expenses/{expenseId}/status', [FinanceController::class, 'transitionExpense']);
+        Route::get('/expenses', [FinanceController::class, 'expenses'])->middleware('rbac:FIN,sale,READ');
+        Route::post('/expenses', [FinanceController::class, 'storeExpense'])->middleware('rbac:FIN,expense,CREATE');
+        Route::patch('/expenses/{expenseId}/status', [FinanceController::class, 'transitionExpense'])->middleware('rbac:FIN,expense,UPDATE');
 
         Route::get('/tax-rates', [FinanceController::class, 'taxRates']);
         Route::post('/tax-rates', [FinanceController::class, 'storeTaxRate']);
@@ -276,12 +281,12 @@ Route::prefix('v1')->group(function () {
         Route::get('/commissions/ledger', [FinanceController::class, 'commissionLedger']);
         Route::post('/commissions/ledger/{ledgerId}/settle', [FinanceController::class, 'settleCommission']);
 
-        Route::get('/refunds', [FinanceController::class, 'refunds']);
-        Route::post('/refunds', [FinanceController::class, 'storeRefund']);
+        Route::get('/refunds', [FinanceController::class, 'refunds'])->middleware('rbac:FIN,sale,READ');
+        Route::post('/refunds', [FinanceController::class, 'storeRefund'])->middleware(['rbac:FIN,refund,CREATE', 'idempotent']);
 
         Route::get('/accounting/companies', [FinanceController::class, 'accountingCompanies']);
-        Route::post('/accounting/companies', [FinanceController::class, 'storeAccountingCompany']);
-        Route::delete('/accounting/companies/{companyId}', [FinanceController::class, 'destroyAccountingCompany']);
+        Route::post('/accounting/companies', [FinanceController::class, 'storeAccountingCompany'])->middleware('rbac:FIN,accounting,CONFIGURE');
+        Route::delete('/accounting/companies/{companyId}', [FinanceController::class, 'destroyAccountingCompany'])->middleware('rbac:FIN,accounting,CONFIGURE');
         Route::get('/accounting/exports', [FinanceController::class, 'accountingExports']);
         Route::post('/accounting/exports', [FinanceController::class, 'generateAccountingExport'])->middleware('rbac:INT,report,EXPORT');
 
@@ -299,9 +304,14 @@ Route::prefix('v1')->group(function () {
         Route::post('/integrations/sweetpew', [DashboardReportController::class, 'storeSweetpew']);
         Route::delete('/integrations/sweetpew/{connectionId}', [DashboardReportController::class, 'destroySweetpew']);
         Route::get('/bulk-imports', [DashboardReportController::class, 'bulkImports']);
-        Route::post('/bulk-imports', [DashboardReportController::class, 'storeBulkImport']);
+        Route::post('/bulk-imports', [DashboardReportController::class, 'storeBulkImport'])->middleware('rbac:INT,import,CREATE');
+        Route::get('/integrations/satusehat/config', [DashboardReportController::class, 'satusehatConfig'])->middleware('rbac:INT,satusehat,CONFIGURE');
+        Route::put('/integrations/satusehat/config', [DashboardReportController::class, 'updateSatusehatConfig'])->middleware('rbac:INT,satusehat,CONFIGURE');
         Route::get('/integrations/satusehat', [DashboardReportController::class, 'satusehatLogs']);
-        Route::post('/integrations/satusehat/sync', [DashboardReportController::class, 'syncSatusehat']);
+        Route::post('/integrations/satusehat/sync', [DashboardReportController::class, 'syncSatusehat'])->middleware('rbac:INT,satusehat,CONFIGURE');
+        Route::get('/notifications', [DashboardReportController::class, 'notifications']);
+        Route::post('/notifications/read-all', [DashboardReportController::class, 'markAllNotificationsRead']);
+        Route::post('/notifications/{notificationId}/read', [DashboardReportController::class, 'markNotificationRead']);
         Route::post('/uploads', [DashboardReportController::class, 'uploadMedia']);
     });
 });

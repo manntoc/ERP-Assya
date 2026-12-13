@@ -716,8 +716,70 @@ class AuthIamController extends Controller
     public function auditLogs(Request $request): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
-        $logs = DB::table('audit_logs')->where('tenant_id', $ctx['tenantId'])->orderByDesc('created_at')->limit(100)->get();
+        $limit = max(1, min(500, (int) $request->query('limit', 150)));
+        $logs = $this->buildAuditLogQuery($request, $ctx['tenantId'])->limit($limit)->get();
+
         return response()->json(['success' => true, 'data' => $logs]);
+    }
+
+    public function exportAuditLogsCsv(Request $request)
+    {
+        $ctx = $request->attributes->get('authContext');
+        $rows = $this->buildAuditLogQuery($request, $ctx['tenantId'])->limit(1000)->get();
+
+        $lines = ["Waktu,Pelaku,Modul,Entitas,ID Entitas,Aksi,IP,Before,After"];
+        $escape = static fn (?string $val) => '"' . str_replace('"', '""', (string) ($val ?? '')) . '"';
+        foreach ($rows as $r) {
+            $lines[] = implode(',', [
+                $escape((string) $r->created_at),
+                $escape($r->actor_username ?: 'System'),
+                $escape($r->module_key),
+                $escape($r->entity_type),
+                $escape($r->entity_id),
+                $escape($r->action),
+                $escape($r->ip_address),
+                $escape($r->before_state),
+                $escape($r->after_state),
+            ]);
+        }
+
+        $csv = "\xEF\xBB\xBF" . implode("\r\n", $lines);
+
+        return response($csv, 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="assya-audit-logs-' . now()->format('Ymd-His') . '.csv"',
+        ]);
+    }
+
+    /**
+     * Build a shared filtered query for audit logs across JSON viewing and CSV export.
+     */
+    private function buildAuditLogQuery(Request $request, string $tenantId)
+    {
+        $moduleKey = trim((string) $request->query('moduleKey', ''));
+        $action = trim((string) $request->query('action', ''));
+        $search = trim((string) $request->query('search', ''));
+        $dateFrom = $request->query('dateFrom');
+        $dateTo = $request->query('dateTo');
+
+        return DB::table('audit_logs as al')
+            ->leftJoin('users as u', 'u.id', '=', 'al.actor_user_id')
+            ->where('al.tenant_id', $tenantId)
+            ->when($moduleKey !== '', fn ($q) => $q->where('al.module_key', strtoupper($moduleKey)))
+            ->when($action !== '', fn ($q) => $q->where('al.action', 'like', '%' . strtoupper($action) . '%'))
+            ->when($dateFrom, fn ($q) => $q->whereDate('al.created_at', '>=', $dateFrom))
+            ->when($dateTo, fn ($q) => $q->whereDate('al.created_at', '<=', $dateTo))
+            ->when($search !== '', function ($q) use ($search) {
+                $like = '%' . strtolower($search) . '%';
+                $q->where(function ($sub) use ($like) {
+                    $sub->whereRaw('LOWER(al.entity_type) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(al.action) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(u.username, \'\')) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(al.after_state, \'\')) LIKE ?', [$like]);
+                });
+            })
+            ->select('al.*', 'u.username as actor_username')
+            ->orderByDesc('al.created_at');
     }
 
     public function staffIndex(Request $request): JsonResponse

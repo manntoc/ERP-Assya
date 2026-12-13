@@ -351,6 +351,36 @@
 
 ---
 
+## Progress Fase 36 — Gateway Pesan Riil, Pengingat Otomatis, Portal Booking Online & SATUSEHAT OAuth2 (Prioritas 2)
+
+| Fitur | Target File | Status | Catatan |
+|---|---|---|---|
+| Outbound Dispatch WhatsApp/SMS/SMTP & Pelacakan Error Gateway | `backend/database/migrations/2026_12_14_000011_add_outbound_dispatch_and_satusehat_config.php`, `backend/app/Domains/CAL/Services/OutboundMessagingService.php`, `backend/app/Domains/CAL/Controllers/CalendarController.php`, `frontend/src/modules/MessageHubView.tsx` | COMPLETED | Pengiriman `WHATSAPP`/`SMS` via HTTP JSON webhook & `EMAIL` via SMTP/API dari `messaging_channel_configs`; status riil `SENT`/`FAILED`, `external_message_id`, dan `error_message` tersimpan di tabel `messages` |
+| Otomasi Pengingat Jatuh Tempo (H-1 Booking, Klien, Produk & Paket) | `backend/app/Domains/CAL/Services/ReminderAutomationService.php`, `backend/app/Domains/INT/Controllers/DashboardReportController.php`, `backend/routes/console.php`, `frontend/src/modules/MessageHubView.tsx` | COMPLETED | Endpoint `POST /reminders/run-due`, Artisan command `assya:send-reminders` (jadwal per jam), tabel idempotensi harian `reminder_dispatch_logs`, serta tombol **Kirim Pengingat Jatuh Tempo** di Pusat Pesan |
+| Portal Booking Online Publik (`#/Booking/{slug}`) -> Tab Antrean Online | `backend/app/Domains/CAL/Controllers/CalendarController.php`, `backend/routes/api.php`, `frontend/src/modules/PublicBookingView.tsx`, `frontend/src/utils/deepLink.ts`, `frontend/src/App.tsx`, `frontend/src/modules/CalendarView.tsx` | COMPLETED | Endpoint publik `GET/POST /public/online-booking/{slug}` & rute SPA tanpa login `#/Booking/{slug}` dengan auto-registrasi klien/pasien baru & masuk langsung ke `appointments` (`queue_stage = ONLINE`, `is_confirmed = false`) |
+| Konfigurasi OAuth2 SATUSEHAT Kemenkes & FHIR R4 Sync | `backend/app/Domains/INT/Controllers/DashboardReportController.php`, `backend/routes/api.php`, `frontend/src/modules/IntegrationsView.tsx`, `backend/tests/Feature/AssyaErpWorkflowTest.php`, `release-shared-hosting/5-migrasi-fase36-sql.sql` | COMPLETED | Endpoint `GET/PUT /integrations/satusehat/config`, cache token OAuth2 `client_credentials`, sync FHIR R4 `STAGING`/`PRODUCTION` dengan fallback `SIMULATION`; terverifikasi PHPUnit full suite (`18 tests, 465 assertions`, `0` gagal) & `vite build` (`2234 modules`, `0` error TS) |
+
+---
+
+## Progress Fase 37 — Security Hardening, Idempotency Key, Audit Trail & Backup Snapshot (Prioritas 3)
+
+| Fitur | Target File | Status | Catatan |
+|---|---|---|---|
+| Idempotency Key Transaksi Kritis Keuangan & Stok | `backend/database/migrations/2026_12_14_000012_add_idempotency_keys_table.php`, `backend/app/Http/Middleware/EnsureIdempotency.php`, `backend/bootstrap/app.php`, `frontend/src/services/api.ts`, `release-shared-hosting/6-migrasi-fase37-sql.sql` | COMPLETED | Tabel `idempotency_keys` + middleware `idempotent` (`X-Idempotency-Key` / `Idempotency-Key`, deteksi *payload mismatch* `409`, & *replay* aman 24 jam) pada POS Invoice, Pembayaran, Refund, Nota Kredit, Adjust/Split Stok, & Terima Restock |
+| Rate Limiting, HTTP Security Headers & Granular RBAC Matrix | `backend/app/Providers/AppServiceProvider.php`, `backend/app/Http/Middleware/SecurityHeaders.php`, `backend/routes/api.php`, `frontend/src/modules/StaffView.tsx` | COMPLETED | Throttle `auth-login` (`15/min`) & `public-portal` (`30/min`), header `nosniff`/`SAMEORIGIN`/`Referrer-Policy`/`Permissions-Policy`, pengetatan RBAC modul Refund/Expenses/Accounting/SATUSEHAT/Backup/Import/Reminder, serta perluasan matriks RBAC (+`EXPORT` & 19 resource) di UI |
+| Filter Audit Log, Ekspor CSV & Backup Snapshot Tenant JSON | `backend/app/Domains/IAM/Controllers/AuthIamController.php`, `backend/app/Domains/INT/Controllers/DashboardReportController.php`, `frontend/src/modules/StaffView.tsx`, `backend/tests/Feature/AssyaErpWorkflowTest.php` | COMPLETED | Filter & ekspor CSV audit trail (`GET /audit-logs/export`), unduh snapshot data klinik ber-checksum SHA-256 (`GET /system/backup-export`), terverifikasi PHPUnit full suite (`19 tests, 503 assertions`, `0` gagal) & `vite build` (`2234 modules`, `0` error TS) |
+
+---
+
+## Progress Fase 38 — Pusat Notifikasi Real-Time, SQL Upgrade cPanel Gabungan & Finalisasi Rilis (Prioritas 4)
+
+| Fitur | Target File | Status | Catatan |
+|---|---|---|---|
+| Pusat Notifikasi Real-Time Header (`GET/POST /notifications`) | `backend/app/Domains/INT/Controllers/DashboardReportController.php`, `backend/routes/api.php`, `frontend/src/App.tsx`, `backend/tests/Feature/AssyaErpWorkflowTest.php` | COMPLETED | Dropdown lonceng notifikasi real-time dengan badge jumlah belum dibaca, navigasi deep-link otomatis (mis. dari booking online), `Tandai Dibaca`, & *auto-refresh* 60 detik |
+| Skrip SQL Upgrade cPanel Idempoten & Dokumentasi Cron/Deploy | `backend/database/sql/upgrade-fase35-38-cpanel.sql`, `DEPLOYMENT.md` | COMPLETED | Gabungan SQL upgrade Fase 35–38 kompatibel MySQL 8.0 & MariaDB (`INFORMATION_SCHEMA` safe DDL) serta panduan phpMyAdmin & Cron `assya:send-reminders`; terverifikasi PHPUnit full suite (`20 tests, 513 assertions`, `0` gagal) & `vite build` (`2234 modules`, `0` error TS) |
+
+---
+
 ## Arsip Detail Fase 1 (Tahap 2C–2I)
 
 ### Progress Tahap 2C — Servis

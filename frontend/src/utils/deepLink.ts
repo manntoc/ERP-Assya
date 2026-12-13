@@ -54,6 +54,7 @@ export function parseHashRoute(hashStr = typeof window !== 'undefined' ? window.
   const root = (parts[0] || '').toLowerCase();
 
   if (root === 'home' || root === 'dashboard') return { nav: 'dashboard' };
+  if (root === 'booking' && parts[1]) return { nav: 'calendar', subSection: 'PUBLIC_BOOKING', entityId: parts[1] };
   if (root === 'queue') return { nav: 'queue' };
   if (root === 'messagehub' || root === 'messages') return { nav: 'messages' };
   if (root === 'customer' || root === 'customers') return { nav: 'customers' };

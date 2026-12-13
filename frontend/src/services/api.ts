@@ -89,8 +89,34 @@ class ApiClient {
     return this.request<T>(path);
   }
 
-  async post<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined });
+  async post<T>(path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
+    return this.request<T>(path, { method: 'POST', headers: extraHeaders, body: body !== undefined ? JSON.stringify(body) : undefined });
+  }
+
+  async postIdempotent<T>(path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+    return this.post<T>(path, body, { 'X-Idempotency-Key': idempotencyKey || crypto.randomUUID() });
+  }
+
+  async downloadBlob(path: string, filename: string, retried = false): Promise<void> {
+    const headers: Record<string, string> = {};
+    if (this.accessToken) {
+      headers.Authorization = `Bearer ${this.accessToken}`;
+    }
+    const res = await fetch(`${API_BASE}${path}`, { headers, credentials: 'include' });
+    if (res.status === 401 && !retried && await this.tryRefresh()) {
+      return this.downloadBlob(path, filename, true);
+    }
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async put<T>(path: string, body?: unknown): Promise<T> {
@@ -340,6 +366,7 @@ class ApiClient {
   }) {
     return this.request<{ id: string; invoiceNo: string; totalAmount: number }>('/sales-invoices', {
       method: 'POST',
+      headers: { 'X-Idempotency-Key': crypto.randomUUID() },
       body: JSON.stringify(payload),
     });
   }

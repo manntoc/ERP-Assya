@@ -213,5 +213,8 @@ git push -u origin main
 ```
 Setelah `git push`, pantau tab **Actions** di GitHub. Setiap `git push` ke `main` berikutnya akan otomatis membangun dan memperbarui aplikasi produksi Anda di cPanel.
 
-> **Catatan Perubahan Database di Masa Depan:** Jika ada update yang menambahkan migrasi database baru (`backend/database/migrations/*.php`), workflow FTPS memperbarui file kode secara otomatis, lalu Anda cukup mengimpor perubahan skema SQL (`ALTER TABLE`/`CREATE TABLE`) via **phpMyAdmin**.
+> **Catatan Perubahan Database di Masa Depan:** Jika ada update yang menambahkan migrasi database baru (`backend/database/migrations/*.php`), workflow FTPS memperbarui file kode secara otomatis, lalu Anda cukup mengimpor perubahan skema SQL via **phpMyAdmin**.
+> - Untuk upgrade dari deploy awal (Fase 34) menuju Fase 35–38 (Refresh Token, Branding Klinik, Gateway Messaging & Reminder, SATUSEHAT OAuth2, dan Idempotency Keys), cukup impor file **`backend/database/sql/upgrade-fase35-38-cpanel.sql`** di tab **Import** atau **SQL** phpMyAdmin (aman & idempoten untuk MySQL 8.0 maupun MariaDB).
+> - *(Opsional)* Aktifkan **Cron Jobs** di cPanel setiap jam untuk mengirim pengingat WhatsApp/Email H-1 Booking, Pengingat Produk, dan Masa Berlaku Paket secara otomatis:
+>   `0 * * * * /usr/local/bin/php /home/<username>/assya-app/artisan assya:send-reminders >/dev/null 2>&1`
 

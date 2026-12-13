@@ -609,6 +609,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-white p-3 text-xs" style={{ borderColor: 'var(--border-default)' }}>
+            {pqTab === 'ONLINE' && (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-50 px-3 py-2 text-xs text-teal-900">
+                <span>Portal Publik Booking Online: <code className="font-mono font-semibold">#/Booking/assya-clinic</code></span>
+                <a href="#/Booking/assya-clinic" className="rounded-lg bg-teal-700 px-3 py-1 font-semibold text-white">Buka Formulir Publik</a>
+              </div>
+            )}
             {pqTab !== 'ONLINE' && pqTab !== 'INPATIENT' && (
               <>
                 <select value={pqDateFilter} onChange={(e) => setPqDateFilter(e.target.value as typeof pqDateFilter)} className="rounded-lg border px-2.5 py-1.5 font-medium">

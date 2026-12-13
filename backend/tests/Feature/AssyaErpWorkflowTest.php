@@ -5,8 +5,11 @@ namespace Tests\Feature;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -1938,5 +1941,336 @@ class AssyaErpWorkflowTest extends TestCase
             ->postJson('/api/v1/auth/logout', ['refreshToken' => $refresh3])
             ->assertOk();
         $this->postJson('/api/v1/auth/refresh', ['refreshToken' => $refresh3])->assertStatus(401);
+    }
+
+    public function test_fase36_outbound_dispatch_reminders_public_online_booking_and_satusehat(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $headers = ['Authorization' => "Bearer {$ownerToken}"];
+
+        Mail::fake();
+        Http::fake([
+            'https://wa.assya.test/send' => Http::sequence()
+                ->push(['id' => 'wa-msg-01'], 200)
+                ->push(['id' => 'wa-msg-02'], 200)
+                ->push(['id' => 'wa-msg-03'], 200)
+                ->push(['id' => 'wa-msg-04'], 200)
+                ->push(['error' => 'Gateway error'], 500),
+            'https://satusehat.test/oauth2/v1/accesstoken*' => Http::response([
+                'access_token' => 'ss-tok-999',
+                'expires_in' => 3600,
+            ], 200),
+            'https://satusehat.test/fhir-r4/v1/Patient' => Http::response([
+                'resourceType' => 'Patient',
+                'id' => 'P123456789',
+            ], 201),
+        ]);
+
+        // Setup customer + pet + location + service
+        $locId = DB::table('locations')->where('status', 'ACTIVE')->value('id');
+        $svcId = DB::table('services')->where('status', 'ACTIVE')->value('id');
+        $custId = $this->withHeaders($headers)->postJson('/api/v1/customers', [
+            'customerType' => 'INDIVIDUAL',
+            'firstName' => 'Siti',
+            'lastName' => 'Nurhaliza',
+            'phone' => '081299988877',
+            'email' => 'siti.test@assya.id',
+        ])->assertStatus(201)->json('data.id');
+
+        $subId = $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/sub-accounts", [
+            'name' => 'Kiko',
+            'subjectKind' => 'PET',
+            'species' => 'Kucing',
+        ])->assertStatus(201)->json('data.id');
+
+        // 1. Real WhatsApp & Email dispatch via channel gateway
+        $this->withHeaders($headers)->putJson('/api/v1/messaging-channels', [
+            'channel' => 'WHATSAPP',
+            'providerName' => 'Fonnte Webhook',
+            'apiKeyOrConfig' => json_encode(['webhookUrl' => 'https://wa.assya.test/send', 'apiKey' => 'wa-secret']),
+            'isActive' => true,
+        ])->assertOk();
+
+        $waRes = $this->withHeaders($headers)->postJson('/api/v1/messages/threads', [
+            'category' => 'CUSTOMER',
+            'customerId' => $custId,
+            'channel' => 'WHATSAPP',
+            'subject' => 'Halo Klinik',
+            'bodyText' => 'Jadwal konsultasi Kiko dikonfirmasi.',
+        ])->assertStatus(201);
+        $this->assertSame('SENT', $waRes->json('data.deliveryStatus'));
+        $this->assertSame('wa-msg-01', $waRes->json('data.externalMessageId'));
+
+        $emailRes = $this->withHeaders($headers)->postJson('/api/v1/messages/threads', [
+            'category' => 'CUSTOMER',
+            'customerId' => $custId,
+            'channel' => 'EMAIL',
+            'subject' => 'Kwitansi Digital',
+            'bodyText' => 'Terima kasih atas kunjungan Anda.',
+        ])->assertStatus(201);
+        $this->assertSame('SENT', $emailRes->json('data.deliveryStatus'));
+
+        // 2. Automated reminders (Customer due + H-1 Booking + Product reminder_days) + daily idempotency
+        $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/reminders", [
+            'title' => 'Kontrol Luka Pasca Steril',
+            'dueDate' => now()->toDateString(),
+            'channel' => 'WHATSAPP',
+        ])->assertStatus(201);
+
+        $this->withHeaders($headers)->postJson('/api/v1/appointments', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $subId,
+            'serviceId' => $svcId,
+            'startAt' => now()->addDay()->setTime(10, 0)->toIso8601String(),
+            'endAt' => now()->addDay()->setTime(10, 30)->toIso8601String(),
+        ])->assertStatus(201);
+
+        $prodId = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'sku' => 'REM-PRD-' . strtoupper(Str::random(4)),
+            'name' => 'Obat Tetes Kutu Bulanan',
+            'productType' => 'STANDARD',
+            'unitName' => 'Tube',
+            'sellPrice' => 85000,
+            'costPrice' => 45000,
+            'createBookingReminder' => true,
+            'reminderDays' => 7,
+            'reminderMessage' => 'Waktunya tetes kutu ulang untuk anabul Anda.',
+        ])->assertStatus(201)->json('data.id');
+
+        $invId = (string) Str::uuid();
+        $tenantId = DB::table('tenants')->where('code', 'assya-clinic')->value('id');
+        DB::table('sales_invoices')->insert([
+            'id' => $invId,
+            'tenant_id' => $tenantId,
+            'location_id' => $locId,
+            'customer_id' => $custId,
+            'sub_account_id' => $subId,
+            'invoice_no' => 'INV-REM-' . strtoupper(Str::random(5)),
+            'issue_date' => now()->subDays(7),
+            'subtotal' => 85000,
+            'total_amount' => 85000,
+            'paid_amount' => 85000,
+            'balance_due' => 0,
+            'payment_status' => 'PAID',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('sales_invoice_items')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $tenantId,
+            'invoice_id' => $invId,
+            'item_kind' => 'PRODUCT',
+            'item_ref_id' => $prodId,
+            'description' => 'Obat Tetes Kutu Bulanan',
+            'quantity' => 1,
+            'unit_price' => 85000,
+            'line_total' => 85000,
+        ]);
+
+        $run1 = $this->withHeaders($headers)->postJson('/api/v1/reminders/run-due')->assertOk();
+        $this->assertGreaterThanOrEqual(3, $run1->json('data.processed'));
+        $this->assertGreaterThanOrEqual(1, $run1->json('data.breakdown.CUSTOMER_REMINDER'));
+        $this->assertGreaterThanOrEqual(1, $run1->json('data.breakdown.BOOKING_H1'));
+        $this->assertGreaterThanOrEqual(1, $run1->json('data.breakdown.PRODUCT_REMINDER'));
+
+        // Idempotent second run on the same day dispatches zero duplicates
+        $run2 = $this->withHeaders($headers)->postJson('/api/v1/reminders/run-due')->assertOk();
+        $this->assertSame(0, $run2->json('data.processed'));
+
+        // Verify FAILED message captures error_message cleanly
+        $failRes = $this->withHeaders($headers)->postJson('/api/v1/messages/threads', [
+            'category' => 'CUSTOMER',
+            'customerId' => $custId,
+            'channel' => 'WHATSAPP',
+            'subject' => 'Uji Gagal Gateway',
+            'bodyText' => 'Harus tercatat FAILED.',
+        ])->assertStatus(201);
+        $this->assertSame('FAILED', $failRes->json('data.deliveryStatus'));
+        $this->assertNotEmpty($failRes->json('data.errorMessage'));
+
+        // 3. Public Online Booking Portal -> lands directly in ONLINE queue tab
+        $portalMeta = $this->getJson('/api/v1/public/online-booking/assya-clinic')->assertOk();
+        $this->assertNotEmpty($portalMeta->json('data.locations'));
+        $this->assertNotEmpty($portalMeta->json('data.services'));
+
+        $bookRes = $this->postJson('/api/v1/public/online-booking/assya-clinic', [
+            'locationId' => $locId,
+            'serviceId' => $svcId,
+            'startAt' => now()->addDays(2)->setTime(11, 0)->toIso8601String(),
+            'firstName' => 'Bambang',
+            'lastName' => 'Online',
+            'phone' => '081377766655',
+            'email' => 'bambang.ol@assya.id',
+            'petName' => 'MiloOnline',
+            'species' => 'Kucing',
+            'notes' => 'Booking dari website publik',
+        ])->assertStatus(201);
+        $this->assertSame('ONLINE', $bookRes->json('data.queueStage'));
+        $this->assertFalse($bookRes->json('data.isConfirmed'));
+
+        $onlineQueue = $this->withHeaders($headers)->getJson('/api/v1/patient-queue?tab=ONLINE')->assertOk();
+        $names = collect($onlineQueue->json('data.items'))->pluck('patientName')->all();
+        $this->assertContains('MiloOnline', $names);
+
+        // 4. Configurable SATUSEHAT OAuth2 + FHIR Sync
+        $this->withHeaders($headers)->putJson('/api/v1/integrations/satusehat/config', [
+            'environment' => 'STAGING',
+            'organizationId' => 'ORG-ASSYA-01',
+            'authBaseUrl' => 'https://satusehat.test/oauth2/v1',
+            'fhirBaseUrl' => 'https://satusehat.test/fhir-r4/v1',
+            'clientId' => 'demo-client-id',
+            'clientSecret' => 'demo-client-secret',
+            'isActive' => true,
+        ])->assertOk();
+
+        $cfgGet = $this->withHeaders($headers)->getJson('/api/v1/integrations/satusehat/config')->assertOk();
+        $this->assertTrue($cfgGet->json('data.hasCredentials'));
+        $this->assertSame('STAGING', $cfgGet->json('data.environment'));
+
+        $syncRes = $this->withHeaders($headers)->postJson('/api/v1/integrations/satusehat/sync', [
+            'subAccountId' => $subId,
+            'resourceType' => 'PATIENT',
+        ])->assertStatus(201);
+        $this->assertSame('P123456789', $syncRes->json('data.ihsResourceId'));
+        $this->assertSame('STAGING', $syncRes->json('data.mode'));
+        $this->assertSame('P123456789', DB::table('customer_sub_accounts')->where('id', $subId)->value('satusehat_ihs_id'));
+    }
+
+    public function test_fase37_security_hardening_rbac_idempotency_audit_and_backup(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $vetToken = $this->loginAs('rina@assya.id');
+        $ownerHeaders = ['Authorization' => "Bearer {$ownerToken}"];
+        $vetHeaders = ['Authorization' => "Bearer {$vetToken}"];
+
+        // 1. Security HTTP Headers present on API response
+        $meRes = $this->withHeaders($ownerHeaders)->getJson('/api/v1/auth/me')->assertOk();
+        $meRes->assertHeader('X-Content-Type-Options', 'nosniff');
+        $meRes->assertHeader('X-Frame-Options', 'SAMEORIGIN');
+        $meRes->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+        // 2. Strict Granular RBAC blocks non-owner Veterinarian on admin/finance/security endpoints
+        $this->withHeaders($vetHeaders)->getJson('/api/v1/system/backup-export')->assertStatus(403);
+        $this->withHeaders($vetHeaders)->getJson('/api/v1/audit-logs/export')->assertStatus(403);
+        $this->withHeaders($vetHeaders)->putJson('/api/v1/integrations/satusehat/config', [
+            'environment' => 'SIMULATION',
+            'authBaseUrl' => 'https://example.test/auth',
+            'fhirBaseUrl' => 'https://example.test/fhir',
+            'isActive' => false,
+        ])->assertStatus(403);
+        $this->withHeaders($vetHeaders)->postJson('/api/v1/refunds', [])->assertStatus(403);
+
+        // 3. Idempotency replay & payload mismatch protection on POS Invoice & Stock Adjust
+        $locId = DB::table('locations')->where('status', 'ACTIVE')->value('id');
+        $custId = DB::table('customers')->whereNull('deleted_at')->value('id');
+        $svcId = DB::table('services')->where('status', 'ACTIVE')->value('id');
+        $prodId = DB::table('products')->whereNull('deleted_at')->value('id');
+
+        $invPayload = [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'notes' => 'Idempotent POS Test',
+            'items' => [['itemKind' => 'SERVICE', 'itemRefId' => $svcId, 'quantity' => 1]],
+        ];
+
+        $idemKey = 'idem-inv-' . Str::random(10);
+        $firstInv = $this->withHeaders([...$ownerHeaders, 'X-Idempotency-Key' => $idemKey])
+            ->postJson('/api/v1/sales-invoices', $invPayload)
+            ->assertStatus(201);
+        $firstId = $firstInv->json('data.id');
+
+        $replayInv = $this->withHeaders([...$ownerHeaders, 'X-Idempotency-Key' => $idemKey])
+            ->postJson('/api/v1/sales-invoices', $invPayload)
+            ->assertStatus(201);
+        $replayInv->assertHeader('X-Idempotent-Replay', 'true');
+        $this->assertSame($firstId, $replayInv->json('data.id'));
+
+        $mismatchPayload = $invPayload;
+        $mismatchPayload['items'][0]['quantity'] = 2;
+        $this->withHeaders([...$ownerHeaders, 'X-Idempotency-Key' => $idemKey])
+            ->postJson('/api/v1/sales-invoices', $mismatchPayload)
+            ->assertStatus(409);
+
+        // Stock Adjust idempotency: applying +5 twice with same key changes stock only once
+        $beforeStock = (float) DB::table('product_location_stocks')
+            ->where('product_id', $prodId)
+            ->where('location_id', $locId)
+            ->sum('qty_on_hand');
+
+        $adjKey = 'idem-stk-' . Str::random(10);
+        $adjPayload = ['mode' => 'ADJUST', 'locationId' => $locId, 'qtyDelta' => 5, 'notes' => 'Idem Stock'];
+        $this->withHeaders([...$ownerHeaders, 'Idempotency-Key' => $adjKey])
+            ->postJson("/api/v1/products/{$prodId}/adjust-stock", $adjPayload)
+            ->assertOk();
+        $replayAdj = $this->withHeaders([...$ownerHeaders, 'Idempotency-Key' => $adjKey])
+            ->postJson("/api/v1/products/{$prodId}/adjust-stock", $adjPayload)
+            ->assertOk();
+        $replayAdj->assertHeader('X-Idempotent-Replay', 'true');
+
+        $afterStock = (float) DB::table('product_location_stocks')
+            ->where('product_id', $prodId)
+            ->where('location_id', $locId)
+            ->sum('qty_on_hand');
+        $this->assertEqualsWithDelta($beforeStock + 5, $afterStock, 0.01);
+
+        // 4. Auth Login Rate Limiting (429 Too Many Requests)
+        Config::set('app.auth_rate_limit', 2);
+        $rateEmail = 'ratelimit-' . Str::random(6) . '@assya.id';
+        $this->postJson('/api/v1/auth/login', ['tenantCode' => 'assya-clinic', 'identifier' => $rateEmail, 'password' => 'wrong'])->assertStatus(401);
+        $this->postJson('/api/v1/auth/login', ['tenantCode' => 'assya-clinic', 'identifier' => $rateEmail, 'password' => 'wrong'])->assertStatus(401);
+        $this->postJson('/api/v1/auth/login', ['tenantCode' => 'assya-clinic', 'identifier' => $rateEmail, 'password' => 'wrong'])->assertStatus(429);
+        Config::set('app.auth_rate_limit', 300);
+
+        // 5. Tenant JSON Backup Snapshot + Audit Log Filtering + CSV Export
+        $backupRes = $this->withHeaders($ownerHeaders)->get('/api/v1/system/backup-export')->assertOk();
+        $backupJson = json_decode((string) $backupRes->getContent(), true);
+        $this->assertSame('assya-erp-backup-v1', $backupJson['schemaVersion']);
+        $this->assertSame(64, strlen($backupJson['sha256Checksum']));
+        $this->assertNotEmpty($backupJson['tables']['customers']);
+
+        $auditFiltered = $this->withHeaders($ownerHeaders)->getJson('/api/v1/audit-logs?moduleKey=IAM&search=BACKUP_EXPORTED')->assertOk();
+        $this->assertNotEmpty($auditFiltered->json('data'));
+        $this->assertSame('BACKUP_EXPORTED', $auditFiltered->json('data.0.action'));
+        $this->assertSame('admin', $auditFiltered->json('data.0.actor_username'));
+
+        $csvRes = $this->withHeaders($ownerHeaders)->get('/api/v1/audit-logs/export?moduleKey=IAM')->assertOk();
+        $this->assertStringContainsString('text/csv', (string) $csvRes->headers->get('Content-Type'));
+        $this->assertStringContainsString('BACKUP_EXPORTED', (string) $csvRes->getContent());
+    }
+
+    public function test_fase38_notification_center_lifecycle(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $ownerHeaders = ['Authorization' => "Bearer {$ownerToken}"];
+
+        $locId = DB::table('locations')->where('status', 'ACTIVE')->value('id');
+        $svcId = DB::table('services')->where('status', 'ACTIVE')->value('id');
+
+        // Public online booking triggers real notification row for clinic user
+        $this->postJson('/api/v1/public/online-booking/assya-clinic', [
+            'locationId' => $locId,
+            'serviceId' => $svcId,
+            'startAt' => now()->addDays(3)->setTime(14, 0)->toIso8601String(),
+            'firstName' => 'Notif',
+            'lastName' => 'Tester',
+            'phone' => '081355544433',
+            'petName' => 'CimoyNotif',
+            'species' => 'Kucing',
+        ])->assertStatus(201);
+
+        $list1 = $this->withHeaders($ownerHeaders)->getJson('/api/v1/notifications')->assertOk();
+        $this->assertGreaterThanOrEqual(1, $list1->json('data.unreadCount'));
+        $notifId = $list1->json('data.items.0.id');
+        $this->assertNotEmpty($notifId);
+
+        $this->withHeaders($ownerHeaders)->postJson("/api/v1/notifications/{$notifId}/read")->assertOk();
+        $this->withHeaders($ownerHeaders)->postJson('/api/v1/notifications/read-all')->assertOk();
+
+        $list2 = $this->withHeaders($ownerHeaders)->getJson('/api/v1/notifications')->assertOk();
+        $this->assertSame(0, $list2->json('data.unreadCount'));
     }
 }

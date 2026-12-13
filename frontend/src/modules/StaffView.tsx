@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CalendarCheck2, Check, Clock, FileClock, KeyRound, Pencil, QrCode, Shield, Trash2, Users, X } from 'lucide-react';
+import { Award, CalendarCheck2, Check, Clock, Database, Download, FileClock, KeyRound, Pencil, QrCode, RefreshCw, Shield, Trash2, Users, X } from 'lucide-react';
 import type { LocationItem, ServiceItem, StaffItem } from '../types/erp';
 import { KrelosesToolbar } from '../components/KrelosesToolbar';
 import { StatusPill } from '../components/StatusPill';
@@ -81,6 +81,7 @@ interface SecurityGroupRow {
 
 interface AuditLogRow {
   id: string;
+  actor_username?: string | null;
   module_key: string;
   entity_type: string;
   entity_id: string | null;
@@ -92,15 +93,25 @@ interface AuditLogRow {
 const MATRIX_RESOURCES: Array<{ moduleKey: string; resourceKey: string; label: string }> = [
   { moduleKey: 'CRM', resourceKey: 'customer', label: 'Klien & Sub-Akun' },
   { moduleKey: 'CAL', resourceKey: 'appointment', label: 'Kalender Booking' },
+  { moduleKey: 'CAL', resourceKey: 'reminder', label: 'Otomasi Pengingat' },
   { moduleKey: 'SVC', resourceKey: 'clinical_note', label: 'Catatan Klinis SOAP' },
   { moduleKey: 'INV', resourceKey: 'product', label: 'Produk & Inventori' },
+  { moduleKey: 'INV', resourceKey: 'restock', label: 'Restock Goods-In' },
   { moduleKey: 'INV', resourceKey: 'cost_price', label: 'Harga Pokok (Masking)' },
   { moduleKey: 'FIN', resourceKey: 'sale', label: 'Penjualan & Kasir POS' },
-  { moduleKey: 'FIN', resourceKey: 'credit_note', label: 'Nota Kredit & Refund' },
+  { moduleKey: 'FIN', resourceKey: 'credit_note', label: 'Nota Kredit' },
+  { moduleKey: 'FIN', resourceKey: 'refund', label: 'Refund Keuangan' },
+  { moduleKey: 'FIN', resourceKey: 'expense', label: 'Biaya & Pengeluaran' },
+  { moduleKey: 'FIN', resourceKey: 'accounting', label: 'Ekspor Akuntansi' },
+  { moduleKey: 'LOC', resourceKey: 'branch', label: 'Lokasi & Branding' },
   { moduleKey: 'IAM', resourceKey: 'staff', label: 'Manajemen Staf & HR' },
+  { moduleKey: 'IAM', resourceKey: 'audit_log', label: 'Audit Trail Keamanan' },
+  { moduleKey: 'IAM', resourceKey: 'backup', label: 'Backup Data Klinik' },
   { moduleKey: 'INT', resourceKey: 'report', label: 'Laporan & Ekspor' },
+  { moduleKey: 'INT', resourceKey: 'satusehat', label: 'Konfigurasi SATUSEHAT' },
+  { moduleKey: 'INT', resourceKey: 'import', label: 'Impor Massal CSV' },
 ];
-const MATRIX_ACTIONS: Array<SecurityPermissionItem['action']> = ['READ', 'CREATE', 'UPDATE', 'DELETE', 'APPROVE', 'CONFIGURE'];
+const MATRIX_ACTIONS: Array<SecurityPermissionItem['action']> = ['READ', 'CREATE', 'UPDATE', 'DELETE', 'EXPORT', 'APPROVE', 'CONFIGURE'];
 
 export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, services, liveConnected, onCreate, onUpdate, onDelete, onRefresh }) => {
   const [tab, setTab] = useState<StaffTab>('list');
@@ -143,6 +154,19 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
   const [acctMsg, setAcctMsg] = useState<string | null>(null);
   const [resetPwInput, setResetPwInput] = useState('');
   const [resetPwMsg, setResetPwMsg] = useState<string | null>(null);
+  const [auditModule, setAuditModule] = useState('');
+  const [auditSearch, setAuditSearch] = useState('');
+  const [securityMsg, setSecurityMsg] = useState<string | null>(null);
+
+  const loadAuditLogs = async (mod = auditModule, q = auditSearch) => {
+    if (!liveConnected) return;
+    const params = new URLSearchParams();
+    if (mod) params.set('moduleKey', mod);
+    if (q.trim()) params.set('search', q.trim());
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const logs = await api.get<AuditLogRow[]>(`/audit-logs${qs}`);
+    setAuditLogs(logs);
+  };
 
   const loadSubmodules = async () => {
     if (!liveConnected) return;
@@ -580,15 +604,40 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
 
       {tab === 'rbac' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between rounded-2xl border bg-white p-5" style={{ borderColor: 'var(--border-default)' }}>
-            <div>
-              <h2 className="font-bold text-sm">Kebijakan Kontrol Akses Kalender</h2>
-              <p className="text-xs text-slate-500">Batasi staf agar hanya dapat melihat booking milik mereka sendiri (`restrict_to_own_bookings`).</p>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="flex items-center justify-between gap-3 rounded-2xl border bg-white p-5" style={{ borderColor: 'var(--border-default)' }}>
+              <div>
+                <h2 className="font-bold text-sm">Kebijakan Kontrol Akses Kalender</h2>
+                <p className="text-xs text-slate-500">Batasi staf agar hanya dapat melihat booking milik mereka sendiri (`restrict_to_own_bookings`).</p>
+              </div>
+              <button type="button" onClick={() => void toggleRestrictOwn()} className="shrink-0 rounded-xl px-4 py-2 text-xs font-bold text-white" style={{ backgroundColor: restrictOwnBookings ? '#0F766E' : '#64748B' }}>
+                {restrictOwnBookings ? 'AKTIF (Own Only)' : 'NONAKTIF (Semua)'}
+              </button>
             </div>
-            <button type="button" onClick={() => void toggleRestrictOwn()} className="rounded-xl px-4 py-2 text-xs font-bold text-white" style={{ backgroundColor: restrictOwnBookings ? '#0F766E' : '#64748B' }}>
-              {restrictOwnBookings ? 'AKTIF (Own Only)' : 'NONAKTIF (Semua Booking)'}
-            </button>
+            <div className="flex items-center justify-between gap-3 rounded-2xl border bg-white p-5" style={{ borderColor: 'var(--border-default)' }}>
+              <div>
+                <h2 className="font-bold text-sm flex items-center gap-1.5"><Database className="h-4 w-4 text-teal-700" /> Backup Data Klinik (.json)</h2>
+                <p className="text-xs text-slate-500">Unduh snapshot data tenant lengkap dengan checksum SHA-256 untuk arsip keamanan.</p>
+              </div>
+              <button
+                type="button"
+                disabled={!liveConnected}
+                onClick={async () => {
+                  try {
+                    await api.downloadBlob('/system/backup-export', `assya-backup-${new Date().toISOString().slice(0, 10)}.json`);
+                    setSecurityMsg('Backup snapshot data klinik berhasil diunduh.');
+                    await loadAuditLogs();
+                  } catch (err) {
+                    setSecurityMsg(err instanceof Error ? err.message : 'Gagal mengunduh backup.');
+                  }
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" /> Unduh Backup
+              </button>
+            </div>
           </div>
+          {securityMsg && <div className="rounded-xl bg-teal-50 px-4 py-2.5 text-xs font-semibold text-teal-800">{securityMsg}</div>}
           <div className="overflow-x-auto rounded-2xl border bg-white" style={{ borderColor: 'var(--border-default)' }}>
             <table className="w-full text-left text-sm">
               <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
@@ -661,24 +710,70 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
       )}
 
       {tab === 'audit' && (
-        <div className="overflow-x-auto rounded-2xl border bg-white" style={{ borderColor: 'var(--border-default)' }}>
-          <table className="w-full text-left text-sm">
-            <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
-              <tr><th className="px-4 py-3">Waktu</th><th className="px-4 py-3">Modul</th><th className="px-4 py-3">Entitas</th><th className="px-4 py-3">Aksi</th><th className="px-4 py-3">IP</th></tr>
-            </thead>
-            <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
-              {auditLogs.map((log) => (
-                <tr key={log.id}>
-                  <td className="px-4 py-2.5 tabular-nums text-xs text-slate-500">{new Date(log.created_at).toLocaleString('id-ID')}</td>
-                  <td className="px-4 py-2.5 font-bold text-xs">{log.module_key}</td>
-                  <td className="px-4 py-2.5 text-xs">{log.entity_type}</td>
-                  <td className="px-4 py-2.5"><StatusPill status="ACTIVE" customLabel={log.action} /></td>
-                  <td className="px-4 py-2.5 tabular-nums text-xs text-slate-500">{log.ip_address || '-'}</td>
-                </tr>
-              ))}
-              {auditLogs.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-400">Belum ada log audit.</td></tr>}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-white p-3 text-xs" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={auditModule}
+                onChange={(e) => {
+                  setAuditModule(e.target.value);
+                  void loadAuditLogs(e.target.value, auditSearch);
+                }}
+                className="rounded-xl border px-3 py-1.5 font-semibold"
+              >
+                <option value="">Semua Modul</option>
+                <option value="IAM">IAM (Staf &amp; Akses)</option>
+                <option value="CRM">CRM (Klien)</option>
+                <option value="CAL">CAL (Kalender &amp; Antrean)</option>
+                <option value="INV">INV (Produk &amp; Stok)</option>
+                <option value="FIN">FIN (Keuangan &amp; POS)</option>
+                <option value="LOC">LOC (Lokasi)</option>
+                <option value="INT">INT (Integrasi &amp; Laporan)</option>
+              </select>
+              <input
+                placeholder="Cari pelaku, entitas, aksi..."
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                className="rounded-xl border px-3 py-1.5 text-xs"
+              />
+              <button type="button" onClick={() => void loadAuditLogs(auditModule, auditSearch)} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50">
+                <RefreshCw className="h-3.5 w-3.5" /> Filter
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={!liveConnected}
+              onClick={async () => {
+                const p = new URLSearchParams();
+                if (auditModule) p.set('moduleKey', auditModule);
+                if (auditSearch.trim()) p.set('search', auditSearch.trim());
+                await api.downloadBlob(`/audit-logs/export${p.toString() ? `?${p.toString()}` : ''}`, `assya-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-1.5 font-semibold text-white disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" /> Ekspor CSV Audit
+            </button>
+          </div>
+          <div className="overflow-x-auto rounded-2xl border bg-white" style={{ borderColor: 'var(--border-default)' }}>
+            <table className="w-full text-left text-sm">
+              <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
+                <tr><th className="px-4 py-3">Waktu</th><th className="px-4 py-3">Pelaku</th><th className="px-4 py-3">Modul</th><th className="px-4 py-3">Entitas</th><th className="px-4 py-3">Aksi</th><th className="px-4 py-3">IP</th></tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+                {auditLogs.map((log) => (
+                  <tr key={log.id}>
+                    <td className="px-4 py-2.5 tabular-nums text-xs text-slate-500">{new Date(log.created_at).toLocaleString('id-ID')}</td>
+                    <td className="px-4 py-2.5 text-xs font-semibold text-slate-700">{log.actor_username || 'System'}</td>
+                    <td className="px-4 py-2.5 font-bold text-xs">{log.module_key}</td>
+                    <td className="px-4 py-2.5 text-xs">{log.entity_type}</td>
+                    <td className="px-4 py-2.5"><StatusPill status="ACTIVE" customLabel={log.action} /></td>
+                    <td className="px-4 py-2.5 tabular-nums text-xs text-slate-500">{log.ip_address || '-'}</td>
+                  </tr>
+                ))}
+                {auditLogs.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400">Belum ada log audit.</td></tr>}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

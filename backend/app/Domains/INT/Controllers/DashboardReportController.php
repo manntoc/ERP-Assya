@@ -2,12 +2,14 @@
 
 namespace App\Domains\INT\Controllers;
 
+use App\Domains\CAL\Services\ReminderAutomationService;
 use App\Domains\IAM\Services\AuditLogger;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 class DashboardReportController extends Controller
@@ -565,6 +567,82 @@ class DashboardReportController extends Controller
         ], 201);
     }
 
+    public function runDueReminders(Request $request, ReminderAutomationService $automation): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $summary = $automation->runDue($ctx['tenantId']);
+
+        return response()->json(['success' => true, 'data' => $summary]);
+    }
+
+    public function satusehatConfig(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $cfg = DB::table('satusehat_configs')->where('tenant_id', $ctx['tenantId'])->first();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'environment' => $cfg->environment ?? 'SIMULATION',
+                'organizationId' => $cfg->organization_id ?? '',
+                'authBaseUrl' => $cfg->auth_base_url ?? 'https://api-satusehat-stg.dto.kemkes.go.id/oauth2/v1',
+                'fhirBaseUrl' => $cfg->fhir_base_url ?? 'https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1',
+                'isActive' => (bool) ($cfg->is_active ?? false),
+                'hasCredentials' => ! empty($cfg?->client_id_encrypted) && ! empty($cfg?->client_secret_encrypted),
+                'tokenExpiresAt' => $cfg?->token_expires_at,
+            ],
+        ]);
+    }
+
+    public function updateSatusehatConfig(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'environment' => ['required', 'in:SIMULATION,STAGING,PRODUCTION'],
+            'organizationId' => ['nullable', 'string', 'max:120'],
+            'authBaseUrl' => ['required', 'url', 'max:255'],
+            'fhirBaseUrl' => ['required', 'url', 'max:255'],
+            'clientId' => ['nullable', 'string', 'max:255'],
+            'clientSecret' => ['nullable', 'string', 'max:255'],
+            'isActive' => ['required', 'boolean'],
+        ]);
+
+        $existing = DB::table('satusehat_configs')->where('tenant_id', $ctx['tenantId'])->first();
+        $clientIdEnc = ! empty($validated['clientId'])
+            ? encrypt($validated['clientId'])
+            : ($existing?->client_id_encrypted);
+        $clientSecretEnc = ! empty($validated['clientSecret'])
+            ? encrypt($validated['clientSecret'])
+            : ($existing?->client_secret_encrypted);
+
+        DB::table('satusehat_configs')->updateOrInsert(
+            ['tenant_id' => $ctx['tenantId']],
+            [
+                'id' => $existing->id ?? (string) Str::uuid(),
+                'environment' => $validated['environment'],
+                'organization_id' => $validated['organizationId'] ?: null,
+                'auth_base_url' => rtrim($validated['authBaseUrl'], '/'),
+                'fhir_base_url' => rtrim($validated['fhirBaseUrl'], '/'),
+                'client_id_encrypted' => $clientIdEnc,
+                'client_secret_encrypted' => $clientSecretEnc,
+                'access_token_encrypted' => ! empty($validated['clientId']) ? null : ($existing?->access_token_encrypted),
+                'token_expires_at' => ! empty($validated['clientId']) ? null : ($existing?->token_expires_at),
+                'is_active' => $validated['isActive'],
+                'created_at' => $existing->created_at ?? now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'environment' => $validated['environment'],
+                'isActive' => $validated['isActive'],
+                'hasCredentials' => ! empty($clientIdEnc) && ! empty($clientSecretEnc),
+            ],
+        ]);
+    }
+
     public function satusehatLogs(Request $request): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
@@ -580,23 +658,138 @@ class DashboardReportController extends Controller
             'resourceType' => ['required', 'in:PATIENT,PRACTITIONER,ENCOUNTER,CONDITION'],
         ]);
 
-        $sub = DB::table('customer_sub_accounts')->where('id', $validated['subAccountId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
-        $ihsId = $sub->satusehat_ihs_id ?: ('IHS-' . random_int(1000000, 9999999));
+        $sub = DB::table('customer_sub_accounts as sa')
+            ->join('customers as c', 'c.id', '=', 'sa.customer_id')
+            ->where('sa.id', $validated['subAccountId'])
+            ->where('sa.tenant_id', $ctx['tenantId'])
+            ->select('sa.*', 'c.first_name as owner_first', 'c.last_name as owner_last')
+            ->firstOrFail();
 
-        DB::table('customer_sub_accounts')->where('id', $sub->id)->update(['satusehat_ihs_id' => $ihsId, 'updated_at' => now()]);
+        $cfg = DB::table('satusehat_configs')->where('tenant_id', $ctx['tenantId'])->first();
+        $useLiveFhir = $cfg && $cfg->is_active && $cfg->environment !== 'SIMULATION'
+            && ! empty($cfg->client_id_encrypted) && ! empty($cfg->client_secret_encrypted);
+
         $logId = (string) Str::uuid();
-        DB::table('satusehat_sync_logs')->insert([
-            'id' => $logId,
-            'tenant_id' => $ctx['tenantId'],
-            'resource_type' => $validated['resourceType'],
-            'local_entity_id' => $sub->id,
-            'ihs_resource_id' => $ihsId,
-            'status' => 'SYNCED',
-            'synced_at' => now(),
-            'created_at' => now(),
+        if (! $useLiveFhir) {
+            $ihsId = $sub->satusehat_ihs_id ?: ('IHS-' . random_int(1000000, 9999999));
+            DB::table('customer_sub_accounts')->where('id', $sub->id)->update(['satusehat_ihs_id' => $ihsId, 'updated_at' => now()]);
+            DB::table('satusehat_sync_logs')->insert([
+                'id' => $logId,
+                'tenant_id' => $ctx['tenantId'],
+                'resource_type' => $validated['resourceType'],
+                'local_entity_id' => $sub->id,
+                'ihs_resource_id' => $ihsId,
+                'status' => 'SYNCED',
+                'error_detail' => 'MODE_SIMULASI',
+                'synced_at' => now(),
+                'created_at' => now(),
+            ]);
+
+            return response()->json(['success' => true, 'data' => ['id' => $logId, 'ihsResourceId' => $ihsId, 'status' => 'SYNCED', 'mode' => 'SIMULATION']], 201);
+        }
+
+        try {
+            $token = $this->resolveSatusehatToken($cfg);
+            $fhirMap = [
+                'PATIENT' => 'Patient',
+                'PRACTITIONER' => 'Practitioner',
+                'ENCOUNTER' => 'Encounter',
+                'CONDITION' => 'Condition',
+            ];
+            $resourcePath = $fhirMap[$validated['resourceType']] ?? 'Patient';
+            $fhirBody = [
+                'resourceType' => $resourcePath,
+                'meta' => ['profile' => ["https://fhir.kemkes.go.id/r4/StructureDefinition/{$resourcePath}"]],
+                'active' => true,
+                'identifier' => [
+                    [
+                        'use' => 'official',
+                        'system' => 'https://fhir.kemkes.go.id/id/pasien-veteriner',
+                        'value' => $sub->sub_account_code,
+                    ],
+                ],
+                'name' => [['text' => $sub->name . ' (' . trim("{$sub->owner_first} {$sub->owner_last}") . ')']],
+                'managingOrganization' => $cfg->organization_id ? ['reference' => 'Organization/' . $cfg->organization_id] : null,
+            ];
+
+            $fhirRes = Http::timeout(15)->withToken($token)->post(rtrim($cfg->fhir_base_url, '/') . '/' . $resourcePath, array_filter($fhirBody));
+            if (! $fhirRes->successful()) {
+                $detail = "FHIR HTTP {$fhirRes->status()}: " . mb_substr($fhirRes->body(), 0, 240);
+                DB::table('satusehat_sync_logs')->insert([
+                    'id' => $logId,
+                    'tenant_id' => $ctx['tenantId'],
+                    'resource_type' => $validated['resourceType'],
+                    'local_entity_id' => $sub->id,
+                    'ihs_resource_id' => $sub->satusehat_ihs_id,
+                    'status' => 'FAILED',
+                    'error_detail' => $detail,
+                    'created_at' => now(),
+                ]);
+
+                return response()->json(['success' => false, 'error' => ['code' => 'SATUSEHAT_FHIR_ERROR', 'message' => $detail], 'data' => ['id' => $logId, 'status' => 'FAILED']], 502);
+            }
+
+            $ihsId = (string) ($fhirRes->json('id') ?: ($sub->satusehat_ihs_id ?: ('IHS-' . random_int(1000000, 9999999))));
+            DB::table('customer_sub_accounts')->where('id', $sub->id)->update(['satusehat_ihs_id' => $ihsId, 'updated_at' => now()]);
+            DB::table('satusehat_sync_logs')->insert([
+                'id' => $logId,
+                'tenant_id' => $ctx['tenantId'],
+                'resource_type' => $validated['resourceType'],
+                'local_entity_id' => $sub->id,
+                'ihs_resource_id' => $ihsId,
+                'status' => 'SYNCED',
+                'synced_at' => now(),
+                'created_at' => now(),
+            ]);
+
+            return response()->json(['success' => true, 'data' => ['id' => $logId, 'ihsResourceId' => $ihsId, 'status' => 'SYNCED', 'mode' => $cfg->environment]], 201);
+        } catch (\Throwable $e) {
+            DB::table('satusehat_sync_logs')->insert([
+                'id' => $logId,
+                'tenant_id' => $ctx['tenantId'],
+                'resource_type' => $validated['resourceType'],
+                'local_entity_id' => $sub->id,
+                'ihs_resource_id' => $sub->satusehat_ihs_id,
+                'status' => 'FAILED',
+                'error_detail' => $e->getMessage(),
+                'created_at' => now(),
+            ]);
+
+            return response()->json(['success' => false, 'error' => ['code' => 'SATUSEHAT_AUTH_ERROR', 'message' => $e->getMessage()], 'data' => ['id' => $logId, 'status' => 'FAILED']], 502);
+        }
+    }
+
+    /**
+     * Obtain or reuse a cached SATUSEHAT OAuth2 access token via client_credentials grant.
+     */
+    private function resolveSatusehatToken(object $cfg): string
+    {
+        if (! empty($cfg->access_token_encrypted) && ! empty($cfg->token_expires_at) && Carbon::parse($cfg->token_expires_at)->gt(now()->addMinutes(2))) {
+            return (string) decrypt($cfg->access_token_encrypted);
+        }
+
+        $clientId = (string) decrypt($cfg->client_id_encrypted);
+        $clientSecret = (string) decrypt($cfg->client_secret_encrypted);
+        $tokenUrl = rtrim($cfg->auth_base_url, '/') . '/accesstoken?grant_type=client_credentials';
+
+        $res = Http::asForm()->timeout(15)->post($tokenUrl, [
+            'client_id' => $clientId,
+            'client_secret' => $clientSecret,
         ]);
 
-        return response()->json(['success' => true, 'data' => ['id' => $logId, 'ihsResourceId' => $ihsId, 'status' => 'SYNCED']], 201);
+        if (! $res->successful() || empty($res->json('access_token'))) {
+            throw new \RuntimeException("OAuth2 SATUSEHAT gagal (HTTP {$res->status()}): " . mb_substr($res->body(), 0, 200));
+        }
+
+        $token = (string) $res->json('access_token');
+        $expiresIn = max(60, (int) ($res->json('expires_in') ?? 3600));
+        DB::table('satusehat_configs')->where('id', $cfg->id)->update([
+            'access_token_encrypted' => encrypt($token),
+            'token_expires_at' => now()->addSeconds($expiresIn),
+            'updated_at' => now(),
+        ]);
+
+        return $token;
     }
 
     public function uploadMedia(Request $request): JsonResponse
@@ -710,5 +903,111 @@ class DashboardReportController extends Controller
     {
         DB::table('quick_learning_items')->where('id', $itemId)->delete();
         return response()->json(['success' => true, 'data' => ['deleted' => true]]);
+    }
+
+    /**
+     * Export a sanitized, checksummed JSON backup bundle scoped to the current tenant.
+     */
+    public function exportTenantBackup(Request $request)
+    {
+        $ctx = $request->attributes->get('authContext');
+        $tenantId = $ctx['tenantId'];
+
+        $tables = [
+            'tenant' => DB::table('tenants')->where('id', $tenantId)->get(),
+            'locations' => DB::table('locations')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'facilities' => DB::table('facilities')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'services' => DB::table('services')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'staff_profiles' => DB::table('staff_profiles')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'customers' => DB::table('customers')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'customer_sub_accounts' => DB::table('customer_sub_accounts')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'products' => DB::table('products')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'product_batches' => DB::table('product_batches')->where('tenant_id', $tenantId)->get(),
+            'appointments' => DB::table('appointments')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'sales_invoices' => DB::table('sales_invoices')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+            'payments' => DB::table('payments')->where('tenant_id', $tenantId)->get(),
+            'message_templates' => DB::table('message_templates')->where('tenant_id', $tenantId)->whereNull('deleted_at')->get(),
+        ];
+
+        $counts = [];
+        foreach ($tables as $name => $collection) {
+            $counts[$name] = $collection->count();
+        }
+
+        $dataJson = json_encode($tables, JSON_UNESCAPED_UNICODE);
+        $checksum = hash('sha256', (string) $dataJson);
+
+        AuditLogger::record($tenantId, $ctx['userId'], 'IAM', 'system_backups', $tenantId, 'BACKUP_EXPORTED', null, ['counts' => $counts, 'sha256' => $checksum], $request);
+
+        $bundle = [
+            'schemaVersion' => 'assya-erp-backup-v1',
+            'tenantId' => $tenantId,
+            'generatedAt' => now()->toIso8601String(),
+            'sha256Checksum' => $checksum,
+            'recordCounts' => $counts,
+            'tables' => $tables,
+        ];
+
+        return response(json_encode($bundle, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), 200, [
+            'Content-Type' => 'application/json; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="assya-backup-' . now()->format('Ymd-His') . '.json"',
+        ]);
+    }
+
+    public function notifications(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $rows = DB::table('notifications')
+            ->where('tenant_id', $ctx['tenantId'])
+            ->where('recipient_user_id', $ctx['userId'])
+            ->orderByDesc('created_at')
+            ->limit(25)
+            ->get()
+            ->map(fn ($r) => [
+                'id' => $r->id,
+                'title' => $r->title,
+                'body' => $r->body,
+                'linkPath' => $r->link_path,
+                'isRead' => (bool) $r->is_read,
+                'createdAt' => (string) $r->created_at,
+            ]);
+
+        $unreadCount = DB::table('notifications')
+            ->where('tenant_id', $ctx['tenantId'])
+            ->where('recipient_user_id', $ctx['userId'])
+            ->where('is_read', false)
+            ->count();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'unreadCount' => $unreadCount,
+                'items' => $rows,
+            ],
+        ]);
+    }
+
+    public function markNotificationRead(Request $request, string $notificationId): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        DB::table('notifications')
+            ->where('id', $notificationId)
+            ->where('tenant_id', $ctx['tenantId'])
+            ->where('recipient_user_id', $ctx['userId'])
+            ->update(['is_read' => true]);
+
+        return response()->json(['success' => true, 'data' => ['isRead' => true]]);
+    }
+
+    public function markAllNotificationsRead(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        DB::table('notifications')
+            ->where('tenant_id', $ctx['tenantId'])
+            ->where('recipient_user_id', $ctx['userId'])
+            ->where('is_read', false)
+            ->update(['is_read' => true]);
+
+        return response()->json(['success' => true, 'data' => ['cleared' => true]]);
     }
 }

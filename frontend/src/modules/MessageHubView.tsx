@@ -17,7 +17,7 @@ interface ThreadRow {
   isStarred: boolean;
   isImportant: boolean;
   lastMessageAt: string;
-  messages: Array<{ id: string; channel: string; body_text: string; delivery_status: string; created_at: string }>;
+  messages: Array<{ id: string; channel: string; body_text: string; delivery_status: string; error_message?: string | null; created_at: string }>;
 }
 
 interface MessageTemplateRow {
@@ -73,6 +73,8 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
   const [chProvider, setChProvider] = useState('Fonnte / Wablas Gateway');
   const [chApiKey, setChApiKey] = useState('');
   const [chActive, setChActive] = useState(true);
+  const [reminderNotice, setReminderNotice] = useState<string | null>(null);
+  const [runningReminders, setRunningReminders] = useState(false);
 
   const loadThreads = async (f: string) => {
     if (!liveConnected) return;
@@ -137,12 +139,39 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
             ))}
           </div>
           {hubTab === 'inbox' && (
-            <button type="button" onClick={() => setComposeOpen((v) => !v)} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800">
-              <Send className="h-3.5 w-3.5" /> New Message
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={runningReminders || !liveConnected}
+                onClick={async () => {
+                  if (!liveConnected) return;
+                  setRunningReminders(true);
+                  setReminderNotice(null);
+                  try {
+                    const res = await api.post<{ processed: number; sent: number; failed: number }>('/reminders/run-due');
+                    setReminderNotice(`Pengingat otomatis dijalankan: ${res.processed} diproses (${res.sent} terkirim, ${res.failed} gagal).`);
+                    await loadThreads(folder);
+                  } finally {
+                    setRunningReminders(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" /> {runningReminders ? 'Memproses...' : 'Kirim Pengingat Jatuh Tempo'}
+              </button>
+              <button type="button" onClick={() => setComposeOpen((v) => !v)} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800">
+                <Send className="h-3.5 w-3.5" /> New Message
+              </button>
+            </div>
           )}
         </div>
       </div>
+
+      {reminderNotice && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+          {reminderNotice}
+        </div>
+      )}
 
       {hubTab === 'inbox' && (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -190,8 +219,9 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
                 </div>
                 {th.messages.map((m) => (
                   <div key={m.id} className="mt-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
-                    <span className="mr-2 font-bold text-teal-700">[{m.channel} • {m.delivery_status}]</span>
+                    <span className={`mr-2 font-bold ${m.delivery_status === 'FAILED' ? 'text-rose-700' : 'text-teal-700'}`}>[{m.channel} • {m.delivery_status}]</span>
                     {m.body_text}
+                    {m.error_message && <div className="mt-1 text-[11px] font-medium text-rose-600">Catatan Gateway: {m.error_message}</div>}
                   </div>
                 ))}
               </div>
@@ -292,8 +322,8 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
             <select value={chType} onChange={(e) => setChType(e.target.value as 'EMAIL' | 'SMS' | 'WHATSAPP')} className="w-full rounded-xl border px-3 py-2 text-sm">
               <option value="WHATSAPP">WHATSAPP</option><option value="EMAIL">EMAIL (SMTP/SES)</option><option value="SMS">SMS Gateway</option>
             </select>
-            <input required placeholder="Nama Provider (mis. Meta Cloud API / Mailgun)" value={chProvider} onChange={(e) => setChProvider(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm" />
-            <input required type="password" placeholder="API Key / Secret Config *" value={chApiKey} onChange={(e) => setChApiKey(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm" />
+            <input required placeholder="Nama Provider (mis. Meta Cloud API / Mailgun / Fonnte)" value={chProvider} onChange={(e) => setChProvider(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm" />
+            <textarea required rows={3} placeholder='JSON Gateway atau API Key, mis: {"webhookUrl":"https://api.fonnte.com/send","apiKey":"..."} atau SMTP {"host":"...","port":587,"username":"...","password":"..."}' value={chApiKey} onChange={(e) => setChApiKey(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-xs font-mono" />
             <label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={chActive} onChange={(e) => setChActive(e.target.checked)} /> Aktifkan Pengiriman Channel</label>
             <button type="submit" className="w-full rounded-xl bg-teal-700 py-2 text-xs font-semibold text-white">Simpan Konfigurasi Channel</button>
           </form>

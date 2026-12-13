@@ -33,6 +33,7 @@ const IntegrationsView = lazy(() => import('./modules/IntegrationsView').then((m
 const LocationsView = lazy(() => import('./modules/LocationsView').then((m) => ({ default: m.LocationsView })));
 const MessageHubView = lazy(() => import('./modules/MessageHubView').then((m) => ({ default: m.MessageHubView })));
 const ProductsView = lazy(() => import('./modules/ProductsView').then((m) => ({ default: m.ProductsView })));
+const PublicBookingView = lazy(() => import('./modules/PublicBookingView').then((m) => ({ default: m.PublicBookingView })));
 const PromotionsView = lazy(() => import('./modules/PromotionsView').then((m) => ({ default: m.PromotionsView })));
 const QueueBoardView = lazy(() => import('./modules/QueueBoardView').then((m) => ({ default: m.QueueBoardView })));
 const ReportsView = lazy(() => import('./modules/ReportsView').then((m) => ({ default: m.ReportsView })));
@@ -206,6 +207,9 @@ export function App() {
   const [products, setProducts] = useState<ProductItem[]>(() => (import.meta.env.PROD ? [] : DEMO_PRODUCTS));
   const [invoices, setInvoices] = useState<SalesInvoiceItem[]>(() => (import.meta.env.PROD ? [] : DEMO_INVOICES));
   const [clinicBranding, setClinicBranding] = useState<ClinicBranding>(DEFAULT_BRANDING);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [notifItems, setNotifItems] = useState<Array<{ id: string; title: string; body: string; linkPath: string | null; isRead: boolean; createdAt: string }>>([]);
 
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -221,9 +225,19 @@ export function App() {
     window.setTimeout(() => setToast(null), 3200);
   };
 
+  const refreshNotifications = async () => {
+    try {
+      const res = await api.get<{ unreadCount: number; items: Array<{ id: string; title: string; body: string; linkPath: string | null; isRead: boolean; createdAt: string }> }>('/notifications');
+      setUnreadNotifs(res.unreadCount);
+      setNotifItems(res.items);
+    } catch {
+      // Non-fatal background poll
+    }
+  };
+
   const syncFromApi = async (locId?: string) => {
     try {
-      const [me, locs, dash, custs, svcs, stfs, prods, appts, invs, branding] = await Promise.all([
+      const [me, locs, dash, custs, svcs, stfs, prods, appts, invs, branding, notifRes] = await Promise.all([
         api.getMe(),
         api.getLocations(),
         api.getDashboardOverview(locId),
@@ -234,6 +248,7 @@ export function App() {
         api.getAppointments(locId),
         api.getSalesInvoices(locId),
         api.getClinicBranding().catch(() => DEFAULT_BRANDING),
+        api.get<{ unreadCount: number; items: Array<{ id: string; title: string; body: string; linkPath: string | null; isRead: boolean; createdAt: string }> }>('/notifications').catch(() => ({ unreadCount: 0, items: [] })),
       ]);
       setSession(me);
       setLocations(locs);
@@ -247,6 +262,8 @@ export function App() {
       setAppointments(appts);
       setInvoices(invs);
       setClinicBranding(branding);
+      setUnreadNotifs(notifRes.unreadCount);
+      setNotifItems(notifRes.items);
       if (targetLoc) {
         const q = await api.getQueueBoard(targetLoc);
         setQueueTokens(q);
@@ -281,6 +298,12 @@ export function App() {
       window.removeEventListener('keydown', onKey);
     };
   }, []);
+
+  useEffect(() => {
+    if (!liveConnected) return;
+    const timer = window.setInterval(() => { void refreshNotifications(); }, 60000);
+    return () => window.clearInterval(timer);
+  }, [liveConnected]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -547,6 +570,14 @@ export function App() {
     );
   };
 
+  if (routeState.subSection === 'PUBLIC_BOOKING' && routeState.entityId) {
+    return (
+      <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Portal Booking Online...</div>}>
+        <PublicBookingView slug={routeState.entityId} />
+      </Suspense>
+    );
+  }
+
   if (authChecking) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6" style={{ backgroundColor: 'var(--bg-canvas)' }}>
@@ -623,9 +654,73 @@ export function App() {
           <span className="hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
             <Sparkles className="h-3 w-3" /> {liveConnected ? 'API Live (MySQL)' : 'Mode Pratinjau'}
           </span>
-          <button type="button" onClick={() => navigateTo('messages')} className="relative rounded-xl border p-2 text-slate-600 hover:bg-slate-50" style={{ borderColor: 'var(--border-default)' }}>
-            <Bell className="h-4 w-4" /><span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500" />
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setNotifOpen((v) => !v)}
+              className="relative rounded-xl border p-2 text-slate-600 hover:bg-slate-50"
+              style={{ borderColor: 'var(--border-default)' }}
+              aria-label="Pusat Notifikasi"
+            >
+              <Bell className="h-4 w-4" />
+              {unreadNotifs > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                  {unreadNotifs > 9 ? '9+' : unreadNotifs}
+                </span>
+              )}
+            </button>
+            {notifOpen && (
+              <div className="absolute right-0 mt-2 w-80 rounded-2xl border bg-white p-3 shadow-xl z-50" style={{ borderColor: 'var(--border-default)' }}>
+                <div className="mb-2 flex items-center justify-between border-b pb-2" style={{ borderColor: 'var(--border-default)' }}>
+                  <span className="text-xs font-bold text-slate-800">Notifikasi ({unreadNotifs} baru)</span>
+                  <div className="flex items-center gap-2">
+                    {unreadNotifs > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!liveConnected) return;
+                          await api.post('/notifications/read-all');
+                          await refreshNotifications();
+                        }}
+                        className="text-[11px] font-semibold text-teal-700 hover:underline"
+                      >
+                        Tandai Dibaca
+                      </button>
+                    )}
+                    <button type="button" onClick={() => { setNotifOpen(false); navigateTo('messages'); }} className="text-[11px] font-semibold text-slate-500 hover:underline">
+                      Message Hub
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-72 space-y-1.5 overflow-y-auto">
+                  {notifItems.map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={async () => {
+                        if (liveConnected && !n.isRead) {
+                          await api.post(`/notifications/${n.id}/read`);
+                          await refreshNotifications();
+                        }
+                        setNotifOpen(false);
+                        if (n.linkPath) {
+                          window.location.hash = n.linkPath.startsWith('#') ? n.linkPath : `#${n.linkPath}`;
+                        }
+                      }}
+                      className={`w-full rounded-xl p-2.5 text-left text-xs transition ${n.isRead ? 'bg-slate-50/70 text-slate-600' : 'bg-teal-50/70 text-slate-900 font-medium'}`}
+                    >
+                      <div className="font-bold">{n.title}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-600">{n.body}</div>
+                      <div className="mt-1 text-[10px] text-slate-400">{new Date(n.createdAt).toLocaleString('id-ID')}</div>
+                    </button>
+                  ))}
+                  {notifItems.length === 0 && (
+                    <div className="py-6 text-center text-xs text-slate-400">Tidak ada notifikasi baru.</div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           <button type="button" onClick={() => setLoginModalOpen(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800">
             <LogIn className="h-3.5 w-3.5" /> {session ? session.staffName : 'Hubungkan API'}
           </button>
