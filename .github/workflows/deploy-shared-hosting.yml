@@ -85,36 +85,47 @@ jobs:
             '$app->handleRequest(Request::capture());' \
             > deploy-stage/public_html/index.php
 
-      - name: Deploy Web Root (public_html) via FTPS
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftps
-          port: 21
-          local-dir: ./deploy-stage/public_html/
-          server-dir: ${{ secrets.FTP_PUBLIC_DIR || './public_html/' }}
-          dangerous-clean-slate: false
-          exclude: |
-            **/.git*
-            .well-known/**
-            cgi-bin/**
+      - name: Install lftp & Deploy via Explicit FTPS (IPv4)
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_PUBLIC_DIR: ${{ secrets.FTP_PUBLIC_DIR || '/public_html' }}
+          FTP_APP_DIR: ${{ secrets.FTP_APP_DIR || '/assya-app' }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+          printf 'machine %s\nlogin %s\npassword %s\n' "$FTP_SERVER" "$FTP_USERNAME" "$FTP_PASSWORD" > ~/.netrc
+          chmod 600 ~/.netrc
 
-      - name: Deploy Laravel Backend (assya-app) via FTPS
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftps
-          port: 21
-          local-dir: ./deploy-stage/assya-app/
-          server-dir: ${{ secrets.FTP_APP_DIR || './assya-app/' }}
-          dangerous-clean-slate: false
-          exclude: |
-            **/.git*
-            .env
-            .env.*
-            storage/**
-            bootstrap/cache/*.php
+          lftp "ftp://$FTP_SERVER" <<EOF
+          set cmd:fail-exit yes
+          set dns:order "inet"
+          set net:timeout 25
+          set net:max-retries 3
+          set ftp:passive-mode yes
+          set ftp:ssl-allow yes
+          set ftp:ssl-force yes
+          set ftp:ssl-protect-data yes
+          set ssl:verify-certificate no
+
+          echo "Deploying public_html -> $FTP_PUBLIC_DIR"
+          mkdir -p -f "$FTP_PUBLIC_DIR"
+          mirror --reverse --delete --no-perms --parallel=4 --verbose \
+            --exclude '^\.well-known/' \
+            --exclude '^cgi-bin/' \
+            --exclude '^storage/' \
+            --exclude '^error_log$' \
+            ./deploy-stage/public_html "$FTP_PUBLIC_DIR"
+
+          echo "Deploying assya-app -> $FTP_APP_DIR"
+          mkdir -p -f "$FTP_APP_DIR"
+          mirror --reverse --delete --no-perms --parallel=4 --verbose \
+            --exclude '^\.env$' \
+            --exclude '^\.env\.' \
+            --exclude '^storage/' \
+            --exclude '^bootstrap/cache/.*\.php$' \
+            ./deploy-stage/assya-app "$FTP_APP_DIR"
+
+          bye
+          EOF
+          rm -f ~/.netrc
