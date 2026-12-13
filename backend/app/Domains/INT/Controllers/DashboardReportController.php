@@ -4,6 +4,7 @@ namespace App\Domains\INT\Controllers;
 
 use App\Domains\IAM\Services\AuditLogger;
 use App\Http\Controllers\Controller;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -178,15 +179,37 @@ class DashboardReportController extends Controller
                 'createdAt' => $r->created_at,
             ]);
 
+        $curWeeks = [0.0, 0.0, 0.0, 0.0];
+        $prevWeeks = [0.0, 0.0, 0.0, 0.0];
+        if ($canReadSales) {
+            $nowRef = now();
+            $weekRows = DB::table('sales_invoices')
+                ->where('tenant_id', $ctx['tenantId'])
+                ->when($locationId, fn ($q) => $q->where('location_id', $locationId))
+                ->whereNull('deleted_at')
+                ->where('issue_date', '>=', $nowRef->copy()->subDays(56))
+                ->select('issue_date', 'total_amount')
+                ->get();
+            foreach ($weekRows as $wr) {
+                $secAgo = max(0, $nowRef->timestamp - Carbon::parse($wr->issue_date)->timestamp);
+                $weekIdx = (int) floor($secAgo / (7 * 86400));
+                if ($weekIdx < 4) {
+                    $curWeeks[3 - $weekIdx] += (float) $wr->total_amount;
+                } elseif ($weekIdx < 8) {
+                    $prevWeeks[7 - $weekIdx] += (float) $wr->total_amount;
+                }
+            }
+        }
+
         return response()->json([
             'success' => true,
             'data' => [
                 'kpis' => $kpis,
                 'salesComparison' => [
-                    ['label' => 'Mgg 1', 'previous' => round($salesTotal * 0.72), 'current' => round($salesTotal * 0.85)],
-                    ['label' => 'Mgg 2', 'previous' => round($salesTotal * 0.80), 'current' => round($salesTotal * 0.92)],
-                    ['label' => 'Mgg 3', 'previous' => round($salesTotal * 0.78), 'current' => round($salesTotal * 0.96)],
-                    ['label' => 'Mgg 4', 'previous' => round($salesTotal * 0.88), 'current' => (float) $salesTotal],
+                    ['label' => 'Mgg 1', 'previous' => round($prevWeeks[0], 2), 'current' => round($curWeeks[0], 2)],
+                    ['label' => 'Mgg 2', 'previous' => round($prevWeeks[1], 2), 'current' => round($curWeeks[1], 2)],
+                    ['label' => 'Mgg 3', 'previous' => round($prevWeeks[2], 2), 'current' => round($curWeeks[2], 2)],
+                    ['label' => 'Mgg 4', 'previous' => round($prevWeeks[3], 2), 'current' => round($curWeeks[3], 2)],
                 ],
                 'bookingsByCategory' => $catRows->isNotEmpty() ? $catRows : [['category' => 'Belum ada booking', 'count' => 0, 'color' => '#CBD5E1']],
                 'salesByReportingGroup' => $segRows->isNotEmpty() ? $segRows : [['segment' => 'Belum ada transaksi', 'amount' => 0, 'color' => '#CBD5E1']],

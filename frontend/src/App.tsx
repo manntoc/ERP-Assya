@@ -67,6 +67,18 @@ const DEMO_STAFF: StaffItem[] = [
   { id: 'stf-2', firstName: 'Dr. Budi', lastName: 'Hartono', fullName: 'Dr. Budi Hartono', jobTitle: 'Senior Surgeon', registrationNumber: 'STR-VET-2026-440', phone: '0812-3333-4444', email: 'budi@assya.id', defaultLocationId: 'loc-pusat', locationName: 'Klinik Assya Pusat (Kemang)', dailyBookingLimit: 8, status: 'ACTIVE' },
 ];
 
+const EMPTY_DASHBOARD: DashboardOverviewData = {
+  kpis: [],
+  salesComparison: [
+    { label: 'Mgg 1', previous: 0, current: 0 },
+    { label: 'Mgg 2', previous: 0, current: 0 },
+    { label: 'Mgg 3', previous: 0, current: 0 },
+    { label: 'Mgg 4', previous: 0, current: 0 },
+  ],
+  bookingsByCategory: [],
+  salesByReportingGroup: [],
+};
+
 const DEMO_DASHBOARD: DashboardOverviewData = {
   kpis: [
     { key: 'bookings', label: 'Booking', value: 412, formattedValue: '412', deltaPercent: 12.4, trend: 'UP', comparisonLabel: 'vs 30 hari sebelumnya' },
@@ -177,18 +189,19 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [session, setSession] = useState<SessionContext | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
+  const [authChecking, setAuthChecking] = useState<boolean>(() => api.hasToken());
   const [toast, setToast] = useState<string | null>(null);
 
-  const [locations, setLocations] = useState<LocationItem[]>(DEMO_LOCATIONS);
-  const [activeLocationId, setActiveLocationId] = useState<string>(DEMO_LOCATIONS[0].id);
-  const [dashboard, setDashboard] = useState<DashboardOverviewData>(DEMO_DASHBOARD);
-  const [queueTokens, setQueueTokens] = useState<QueueTokenItem[]>(DEMO_QUEUE);
-  const [appointments, setAppointments] = useState<AppointmentItem[]>(DEMO_APPOINTMENTS);
-  const [customers, setCustomers] = useState<CustomerItem[]>(DEMO_CUSTOMERS);
-  const [services, setServices] = useState<ServiceItem[]>(DEMO_SERVICES);
-  const [staffList, setStaffList] = useState<StaffItem[]>(DEMO_STAFF);
-  const [products, setProducts] = useState<ProductItem[]>(DEMO_PRODUCTS);
-  const [invoices, setInvoices] = useState<SalesInvoiceItem[]>(DEMO_INVOICES);
+  const [locations, setLocations] = useState<LocationItem[]>(() => (import.meta.env.PROD ? [] : DEMO_LOCATIONS));
+  const [activeLocationId, setActiveLocationId] = useState<string>(() => (import.meta.env.PROD ? '' : DEMO_LOCATIONS[0].id));
+  const [dashboard, setDashboard] = useState<DashboardOverviewData>(() => (import.meta.env.PROD ? EMPTY_DASHBOARD : DEMO_DASHBOARD));
+  const [queueTokens, setQueueTokens] = useState<QueueTokenItem[]>(() => (import.meta.env.PROD ? [] : DEMO_QUEUE));
+  const [appointments, setAppointments] = useState<AppointmentItem[]>(() => (import.meta.env.PROD ? [] : DEMO_APPOINTMENTS));
+  const [customers, setCustomers] = useState<CustomerItem[]>(() => (import.meta.env.PROD ? [] : DEMO_CUSTOMERS));
+  const [services, setServices] = useState<ServiceItem[]>(() => (import.meta.env.PROD ? [] : DEMO_SERVICES));
+  const [staffList, setStaffList] = useState<StaffItem[]>(() => (import.meta.env.PROD ? [] : DEMO_STAFF));
+  const [products, setProducts] = useState<ProductItem[]>(() => (import.meta.env.PROD ? [] : DEMO_PRODUCTS));
+  const [invoices, setInvoices] = useState<SalesInvoiceItem[]>(() => (import.meta.env.PROD ? [] : DEMO_INVOICES));
 
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -237,7 +250,9 @@ export function App() {
 
   useEffect(() => {
     if (api.hasToken()) {
-      void syncFromApi();
+      void syncFromApi().finally(() => setAuthChecking(false));
+    } else {
+      setAuthChecking(false);
     }
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -522,6 +537,41 @@ export function App() {
       })
     );
   };
+
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6" style={{ backgroundColor: 'var(--bg-canvas)' }}>
+        <div className="rounded-2xl border bg-white px-6 py-4 text-sm font-semibold text-slate-600 shadow-sm">
+          Memuat sesi Assya Clinic &amp; Veterinary ERP...
+        </div>
+      </div>
+    );
+  }
+
+  if (import.meta.env.PROD && !liveConnected) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-4" style={{ backgroundColor: 'var(--bg-canvas)' }}>
+        <form onSubmit={handleLogin} className="w-full max-w-md space-y-4 rounded-2xl border bg-white p-6 shadow-lg" style={{ borderColor: 'var(--border-default)' }}>
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-lg font-bold text-white">A</div>
+            <div>
+              <h1 className="text-lg font-bold text-slate-900">Assya Clinic &amp; Veterinary ERP</h1>
+              <p className="text-xs text-slate-500">Masuk untuk mengakses data klinik live.</p>
+            </div>
+          </div>
+          {loginError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-700">{loginError}</div>}
+          <div className="space-y-3 text-sm">
+            <label className="block"><span className="text-xs font-semibold text-slate-600">Kode Tenant</span><input name="tenantCode" required placeholder="contoh: assya-clinic" autoComplete="organization" value={tenantCode} onChange={(e) => setTenantCode(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></label>
+            <label className="block"><span className="text-xs font-semibold text-slate-600">Email / Username</span><input name="identifier" required placeholder="email@klinik.id" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></label>
+            <label className="block"><span className="text-xs font-semibold text-slate-600">Password</span><input name="password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></label>
+          </div>
+          <button type="submit" className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800">
+            <LogIn className="h-4 w-4" /> Masuk ke Sistem
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col" style={{ backgroundColor: 'var(--bg-canvas)' }}>

@@ -1814,5 +1814,31 @@ class AssyaErpWorkflowTest extends TestCase
 
         $this->assertEquals(126000.0, (float) DB::table('sales_invoices')->where('id', $bndInvRes->json('data.id'))->value('subtotal'));
         $this->assertEquals(6.0, (float) DB::table('product_location_stocks')->where('location_id', $locId)->where('product_id', $prdId)->value('qty_on_hand'));
+
+        // 5. Real SQL Weekly salesComparison buckets (current week vs 32 days ago)
+        $invTodayId = $bndInvRes->json('data.id');
+        $todayAmount = (float) DB::table('sales_invoices')->where('id', $invTodayId)->value('total_amount');
+
+        $prevInvRes = $this->withHeader('Authorization', "Bearer {$ownerToken}")
+            ->postJson('/api/v1/sales-invoices', [
+                'locationId' => $locId,
+                'customerId' => $custId,
+                'items' => [['itemKind' => 'PRODUCT', 'itemRefId' => $prdId, 'quantity' => 1]],
+            ])->assertCreated();
+        $prevInvId = $prevInvRes->json('data.id');
+        $prevAmount = (float) DB::table('sales_invoices')->where('id', $prevInvId)->value('total_amount');
+
+        DB::table('sales_invoices')->where('id', $prevInvId)->update([
+            'issue_date' => now()->subDays(32),
+        ]);
+
+        $dashRes = $this->withHeader('Authorization', "Bearer {$ownerToken}")
+            ->getJson("/api/v1/dashboard/overview?locationId={$locId}")
+            ->assertOk();
+
+        $weeks = $dashRes->json('data.salesComparison');
+        $this->assertCount(4, $weeks);
+        $this->assertGreaterThanOrEqual($todayAmount, (float) $weeks[3]['current']);
+        $this->assertGreaterThanOrEqual($prevAmount, (float) $weeks[3]['previous']);
     }
 }
