@@ -1,5 +1,6 @@
 import type {
   AppointmentItem,
+  ClinicBranding,
   CustomerItem,
   DashboardOverviewData,
   LocationItem,
@@ -14,24 +15,74 @@ import type {
 const API_BASE = '/api/v1';
 
 const TOKEN_KEY = 'assya_access_token';
+const REFRESH_KEY = 'assya_refresh_token';
 
 class ApiClient {
   private accessToken: string | null = typeof window !== 'undefined' ? window.sessionStorage.getItem(TOKEN_KEY) : null;
+  private refreshToken: string | null = typeof window !== 'undefined' ? window.sessionStorage.getItem(REFRESH_KEY) : null;
+  private refreshPromise: Promise<boolean> | null = null;
 
-  setToken(token: string | null) {
+  setToken(token: string | null, nextRefreshToken?: string | null) {
     this.accessToken = token;
+    if (nextRefreshToken !== undefined) {
+      this.refreshToken = nextRefreshToken;
+    }
     if (typeof window !== 'undefined') {
       if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
       else window.sessionStorage.removeItem(TOKEN_KEY);
+
+      if (nextRefreshToken !== undefined) {
+        if (nextRefreshToken) window.sessionStorage.setItem(REFRESH_KEY, nextRefreshToken);
+        else window.sessionStorage.removeItem(REFRESH_KEY);
+      }
     }
   }
 
   hasToken(): boolean {
-    return Boolean(this.accessToken);
+    return Boolean(this.accessToken || this.refreshToken);
   }
 
   logout() {
-    this.setToken(null);
+    const rt = this.refreshToken;
+    const at = this.accessToken;
+    this.setToken(null, null);
+    if (at && rt) {
+      void fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${at}` },
+        body: JSON.stringify({ refreshToken: rt }),
+        credentials: 'include',
+      }).catch(() => undefined);
+    }
+  }
+
+  private async tryRefresh(): Promise<boolean> {
+    if (!this.refreshToken) return false;
+    if (this.refreshPromise) return this.refreshPromise;
+
+    this.refreshPromise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ refreshToken: this.refreshToken }),
+          credentials: 'include',
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json?.data?.accessToken) {
+          this.setToken(null, null);
+          return false;
+        }
+        this.setToken(json.data.accessToken, json.data.refreshToken ?? this.refreshToken);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.refreshPromise = null;
+      }
+    })();
+
+    return this.refreshPromise;
   }
 
   async get<T>(path: string): Promise<T> {
@@ -54,7 +105,7 @@ class ApiClient {
     return this.request<T>(path, { method: 'DELETE' });
   }
 
-  async upload<T>(path: string, formData: FormData): Promise<T> {
+  async upload<T>(path: string, formData: FormData, retried = false): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.accessToken) {
       headers.Authorization = `Bearer ${this.accessToken}`;
@@ -65,6 +116,9 @@ class ApiClient {
       body: formData,
       credentials: 'include',
     });
+    if (res.status === 401 && !retried && await this.tryRefresh()) {
+      return this.upload<T>(path, formData, true);
+    }
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
@@ -72,7 +126,7 @@ class ApiClient {
     return json.data as T;
   }
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+  private async request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
@@ -88,6 +142,10 @@ class ApiClient {
       credentials: 'include',
     });
 
+    if (res.status === 401 && !retried && await this.tryRefresh()) {
+      return this.request<T>(path, init, true);
+    }
+
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
@@ -102,16 +160,27 @@ class ApiClient {
       body: JSON.stringify({ tenantCode, identifier, password }),
       credentials: 'include',
     });
-    const json = await res.json();
+    const json = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(json?.error?.message || 'Login gagal');
+      throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
     }
-    this.setToken(json.data.accessToken);
-    return json.data as { accessToken: string; expiresInSeconds: number };
+    this.setToken(json.data.accessToken, json.data.refreshToken ?? null);
+    return json.data as { accessToken: string; refreshToken?: string; expiresInSeconds: number };
   }
 
   getMe() {
     return this.request<SessionContext>('/auth/me');
+  }
+
+  getClinicBranding() {
+    return this.request<ClinicBranding>('/clinic-branding');
+  }
+
+  updateClinicBranding(payload: ClinicBranding) {
+    return this.request<ClinicBranding>('/clinic-branding', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   }
 
   // Locations CRUD

@@ -1841,4 +1841,102 @@ class AssyaErpWorkflowTest extends TestCase
         $this->assertGreaterThanOrEqual($todayAmount, (float) $weeks[3]['current']);
         $this->assertGreaterThanOrEqual($prevAmount, (float) $weeks[3]['previous']);
     }
+
+    public function test_fase35_refresh_token_password_management_and_clinic_branding(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        // 1. Login returns persistent refreshToken, refresh rotates token & invalidates old one
+        $loginRes = $this->postJson('/api/v1/auth/login', [
+            'tenantCode' => 'assya-clinic',
+            'identifier' => 'admin@assya.id',
+            'password' => 'AssyaDemo!2026',
+        ])->assertOk();
+
+        $access1 = $loginRes->json('data.accessToken');
+        $refresh1 = $loginRes->json('data.refreshToken');
+        $this->assertNotEmpty($refresh1);
+
+        $refreshRes = $this->postJson('/api/v1/auth/refresh', [
+            'refreshToken' => $refresh1,
+        ])->assertOk();
+
+        $access2 = $refreshRes->json('data.accessToken');
+        $refresh2 = $refreshRes->json('data.refreshToken');
+        $this->assertNotSame($refresh1, $refresh2);
+
+        // Old refresh token cannot be replayed (rotation)
+        $this->postJson('/api/v1/auth/refresh', ['refreshToken' => $refresh1])->assertStatus(401);
+
+        // 2. Self-service Change Password rejects wrong current password, updates hash & revokes tokens
+        $this->withHeader('Authorization', "Bearer {$access2}")
+            ->postJson('/api/v1/auth/change-password', [
+                'currentPassword' => 'WrongPassword!123',
+                'newPassword' => 'NewAssyaPass!2026',
+                'newPassword_confirmation' => 'NewAssyaPass!2026',
+            ])->assertStatus(422);
+
+        $this->withHeader('Authorization', "Bearer {$access2}")
+            ->postJson('/api/v1/auth/change-password', [
+                'currentPassword' => 'AssyaDemo!2026',
+                'newPassword' => 'NewAssyaPass!2026',
+                'newPassword_confirmation' => 'NewAssyaPass!2026',
+            ])->assertOk()
+            ->assertJsonPath('data.changed', true);
+
+        // Refresh token from before password change is revoked
+        $this->postJson('/api/v1/auth/refresh', ['refreshToken' => $refresh2])->assertStatus(401);
+
+        // New password works cleanly & logout revokes new refresh token
+        $reloginRes = $this->postJson('/api/v1/auth/login', [
+            'tenantCode' => 'assya-clinic',
+            'identifier' => 'admin@assya.id',
+            'password' => 'NewAssyaPass!2026',
+        ])->assertOk();
+        $ownerToken = $reloginRes->json('data.accessToken');
+        $refresh3 = $reloginRes->json('data.refreshToken');
+
+        // 3. Admin Reset Staff Password unlocks & updates password for Dr. Rina
+        $vetStaffId = DB::table('staff_profiles')
+            ->join('users', 'users.id', '=', 'staff_profiles.user_id')
+            ->where('users.email', 'rina@assya.id')
+            ->value('staff_profiles.id');
+
+        $this->withHeader('Authorization', "Bearer {$ownerToken}")
+            ->postJson("/api/v1/staff/{$vetStaffId}/reset-password", [
+                'newPassword' => 'VetResetPass!2026',
+            ])->assertOk()
+            ->assertJsonPath('data.reset', true);
+
+        $this->postJson('/api/v1/auth/login', [
+            'tenantCode' => 'assya-clinic',
+            'identifier' => 'rina@assya.id',
+            'password' => 'VetResetPass!2026',
+        ])->assertOk();
+
+        // 4. Clinic Branding & Letterhead CRUD
+        $this->withHeader('Authorization', "Bearer {$ownerToken}")
+            ->getJson('/api/v1/clinic-branding')
+            ->assertOk()
+            ->assertJsonPath('data.clinicName', 'Assya Veterinary & Clinic Group');
+
+        $this->withHeader('Authorization', "Bearer {$ownerToken}")
+            ->putJson('/api/v1/clinic-branding', [
+                'clinicName' => 'Assya Vet Clinic Kemang',
+                'logoUrl' => '/storage/uploads/logo-assya.png',
+                'tagline' => 'Rumah Sakit Hewan Modern',
+                'phone' => '021-7190011',
+                'email' => 'care@assyavetclinic.com',
+                'addressLine' => 'Jl. Kemang Raya No. 45, Jakarta Selatan',
+                'receiptFooter' => 'Lekas sembuh untuk sahabat berbulu Anda.',
+            ])->assertOk()
+            ->assertJsonPath('data.clinicName', 'Assya Vet Clinic Kemang')
+            ->assertJsonPath('data.logoUrl', '/storage/uploads/logo-assya.png');
+
+        // 5. Logout revokes refresh token
+        $this->withHeader('Authorization', "Bearer {$ownerToken}")
+            ->postJson('/api/v1/auth/logout', ['refreshToken' => $refresh3])
+            ->assertOk();
+        $this->postJson('/api/v1/auth/refresh', ['refreshToken' => $refresh3])->assertStatus(401);
+    }
 }

@@ -279,3 +279,13 @@ export interface StaffItem {
   securityGroupIds?: string[];
   status: 'ACTIVE' | 'ON_LEAVE' | 'INACTIVE' | 'TERMINATED';
 }
+
+export interface ClinicBranding {
+  clinicName: string;
+  logoUrl: string | null;
+  tagline: string;
+  phone: string;
+  email: string;
+  addressLine: string;
+  receiptFooter: string;
+}

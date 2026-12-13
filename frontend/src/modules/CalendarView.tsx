@@ -31,7 +31,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import type { AppointmentItem, CustomerItem, LocationItem, ProductItem, ServiceItem, StaffItem } from '../types/erp';
+import type { AppointmentItem, ClinicBranding, CustomerItem, LocationItem, ProductItem, ServiceItem, StaffItem } from '../types/erp';
+import { ClinicLetterhead } from '../components/ClinicLetterhead';
 import { StatusPill } from '../components/StatusPill';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
 import { api } from '../services/api';
@@ -47,6 +48,7 @@ interface CalendarViewProps {
   liveConnected: boolean;
   restrictToOwnBookings: boolean;
   routeState?: ParsedRoute;
+  clinicBranding?: ClinicBranding;
   onCreateAppointment: (payload: { facilityId?: string | null; customerId: string; subAccountId?: string | null; serviceId: string; staffId?: string | null; startAt: string; endAt: string; notes: string }) => Promise<void>;
   onUpdateAppointment: (appointmentId: string, payload: { facilityId?: string | null; staffId?: string | null; startAt: string; endAt: string; notes: string }) => Promise<void>;
   onDeleteAppointment: (appointmentId: string) => Promise<void>;
@@ -173,7 +175,7 @@ const formatMinutesSince = (iso?: string | null) => {
 };
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
-  appointments, customers, services, products = [], staffList, locations, liveConnected, restrictToOwnBookings, routeState, onCreateAppointment, onUpdateAppointment, onDeleteAppointment, onStatusChange, onRefresh, onOpenFinance,
+  appointments, customers, services, products = [], staffList, locations, liveConnected, restrictToOwnBookings, routeState, clinicBranding, onCreateAppointment, onUpdateAppointment, onDeleteAppointment, onStatusChange, onRefresh, onOpenFinance,
 }) => {
   const VALID_LANES: QueueLane[] = ['ONLINE', 'SCHEDULED', 'ARRIVED', 'STARTED', 'DISPENSE', 'PAYMENT', 'DONE', 'INPATIENT'];
   const [tab, setTab] = useState<CalTab>(() => (routeState?.subTab as CalTab) || 'schedule');
@@ -1153,10 +1155,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <button type="submit" className="rounded-lg bg-teal-700 px-4 py-1.5 font-semibold text-white">Simpan Surat</button>
                     </form>
                     {overviewData.letters.map((lt) => (
-                      <div key={lt.id} className="rounded-xl border p-3.5 space-y-1.5">
+                      <div key={lt.id} className="rounded-xl border p-3.5 space-y-2">
+                        <div className="border-b pb-2">
+                          <ClinicLetterhead branding={clinicBranding} subtitle={`${lt.letter_type} • ${lt.title}`} />
+                        </div>
                         <div className="flex items-center justify-between"><span className="font-bold text-sm">{lt.title}</span><span className={`rounded-full px-2 py-0.5 font-semibold ${lt.is_signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>{lt.is_signed ? `Ditandatangani: ${lt.signed_by_name}` : 'Belum Ditandatangani'}</span></div>
                         <p className="text-slate-700">{lt.body}</p>
-                        {!lt.is_signed && <button type="button" onClick={async () => { await api.post(`/appointments/${overviewData.booking.id}/letters/${lt.id}/sign`, { signedByName: overviewData.clientContext.customerName }); await openBookingOverview(overviewData.booking.id); }} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">Tandatangani Sekarang</button>}
+                        <div className="flex flex-wrap gap-2">
+                          {!lt.is_signed && <button type="button" onClick={async () => { await api.post(`/appointments/${overviewData.booking.id}/letters/${lt.id}/sign`, { signedByName: overviewData.clientContext.customerName }); await openBookingOverview(overviewData.booking.id); }} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">Tandatangani Sekarang</button>}
+                          <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"><Printer className="h-3 w-3" /> Cetak Surat</button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1274,10 +1282,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <div className="space-y-2">
               {overviewData.cartItems.filter((ci) => ci.isPrescribed).map((ci) => (
                 <div key={ci.id} className="rounded-xl border border-dashed border-slate-400 p-3 space-y-1">
-                  <div className="font-bold text-teal-900">{overviewData.booking.locationName}</div>
+                  <div className="font-bold text-teal-900">{clinicBranding?.clinicName || overviewData.booking.locationName} ({overviewData.booking.locationName})</div>
                   <div>Pemilik: <strong>{overviewData.booking.customerName}</strong> • Pasien: <strong>{overviewData.booking.patientName || '-'}</strong></div>
                   <div className="text-sm font-bold">{ci.description} (&times;{ci.quantity})</div>
-                  <div className="text-slate-500">Tanggal: {new Date().toLocaleDateString('id-ID')}</div>
+                  <div className="text-slate-500">Tanggal: {new Date().toLocaleDateString('id-ID')}{clinicBranding?.phone ? ` • Tel: ${clinicBranding.phone}` : ''}</div>
                 </div>
               ))}
             </div>

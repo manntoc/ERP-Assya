@@ -9,6 +9,7 @@ import {
   CreditCard,
   Globe,
   Home,
+  KeyRound,
   LayoutList,
   LogIn,
   LogOut,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { CommandPalette } from './components/CommandPalette';
+import { DEFAULT_BRANDING } from './components/ClinicLetterhead';
 import { DashboardView } from './modules/DashboardView';
 const CalendarView = lazy(() => import('./modules/CalendarView').then((m) => ({ default: m.CalendarView })));
 const CustomersView = lazy(() => import('./modules/CustomersView').then((m) => ({ default: m.CustomersView })));
@@ -40,6 +42,7 @@ import { api } from './services/api';
 import { getNavBaseHash, parseHashRoute, setHashRoute, type ParsedRoute } from './utils/deepLink';
 import type {
   AppointmentItem,
+  ClinicBranding,
   CustomerItem,
   DashboardOverviewData,
   LocationItem,
@@ -202,12 +205,16 @@ export function App() {
   const [staffList, setStaffList] = useState<StaffItem[]>(() => (import.meta.env.PROD ? [] : DEMO_STAFF));
   const [products, setProducts] = useState<ProductItem[]>(() => (import.meta.env.PROD ? [] : DEMO_PRODUCTS));
   const [invoices, setInvoices] = useState<SalesInvoiceItem[]>(() => (import.meta.env.PROD ? [] : DEMO_INVOICES));
+  const [clinicBranding, setClinicBranding] = useState<ClinicBranding>(DEFAULT_BRANDING);
 
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [tenantCode, setTenantCode] = useState(import.meta.env.DEV ? 'assya-clinic' : '');
   const [identifier, setIdentifier] = useState(import.meta.env.DEV ? 'admin@assya.id' : '');
   const [password, setPassword] = useState(import.meta.env.DEV ? 'AssyaDemo!2026' : '');
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', newPassword_confirmation: '' });
+  const [pwStatus, setPwStatus] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -216,7 +223,7 @@ export function App() {
 
   const syncFromApi = async (locId?: string) => {
     try {
-      const [me, locs, dash, custs, svcs, stfs, prods, appts, invs] = await Promise.all([
+      const [me, locs, dash, custs, svcs, stfs, prods, appts, invs, branding] = await Promise.all([
         api.getMe(),
         api.getLocations(),
         api.getDashboardOverview(locId),
@@ -226,6 +233,7 @@ export function App() {
         api.getProducts(locId),
         api.getAppointments(locId),
         api.getSalesInvoices(locId),
+        api.getClinicBranding().catch(() => DEFAULT_BRANDING),
       ]);
       setSession(me);
       setLocations(locs);
@@ -238,6 +246,7 @@ export function App() {
       setProducts(prods);
       setAppointments(appts);
       setInvoices(invs);
+      setClinicBranding(branding);
       if (targetLoc) {
         const q = await api.getQueueBoard(targetLoc);
         setQueueTokens(q);
@@ -581,10 +590,14 @@ export function App() {
             {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 font-bold text-white">A</div>
+            {clinicBranding.logoUrl ? (
+              <img src={clinicBranding.logoUrl} alt={clinicBranding.clinicName} className="h-9 w-9 rounded-xl border object-contain bg-white p-0.5" />
+            ) : (
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 font-bold text-white">A</div>
+            )}
             <div>
-              <div className="text-sm font-bold leading-tight tracking-tight">ASSYA ERP</div>
-              <div className="text-[11px] font-medium text-slate-500">Clinic &amp; Vet Platform</div>
+              <div className="text-sm font-bold leading-tight tracking-tight">{clinicBranding.clinicName}</div>
+              <div className="text-[11px] font-medium text-slate-500">{clinicBranding.tagline}</div>
             </div>
           </div>
 
@@ -617,20 +630,31 @@ export function App() {
             <LogIn className="h-3.5 w-3.5" /> {session ? session.staffName : 'Hubungkan API'}
           </button>
           {session && (
-            <button
-              type="button"
-              onClick={() => {
-                api.logout();
-                setSession(null);
-                setLiveConnected(false);
-                notify('Sesi API ditutup');
-              }}
-              className="rounded-xl border p-2 text-slate-600 hover:bg-slate-50"
-              style={{ borderColor: 'var(--border-default)' }}
-              title="Keluar Sesi JWT"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => { setPwStatus(null); setPwForm({ currentPassword: '', newPassword: '', newPassword_confirmation: '' }); setPwModalOpen(true); }}
+                className="rounded-xl border p-2 text-slate-600 hover:bg-slate-50"
+                style={{ borderColor: 'var(--border-default)' }}
+                title="Ubah Password Saya"
+              >
+                <KeyRound className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  api.logout();
+                  setSession(null);
+                  setLiveConnected(false);
+                  notify('Sesi API ditutup');
+                }}
+                className="rounded-xl border p-2 text-slate-600 hover:bg-slate-50"
+                style={{ borderColor: 'var(--border-default)' }}
+                title="Keluar Sesi JWT"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -676,6 +700,7 @@ export function App() {
               liveConnected={liveConnected}
               restrictToOwnBookings={session?.restrictToOwnBookings ?? false}
               routeState={routeState}
+              clinicBranding={clinicBranding}
               onCreateAppointment={handleCreateAppointment}
               onUpdateAppointment={handleUpdateAppointment}
               onDeleteAppointment={handleDeleteAppointment}
@@ -719,6 +744,7 @@ export function App() {
               staffList={staffList}
               liveConnected={liveConnected}
               routeState={routeState}
+              clinicBranding={clinicBranding}
               onRefresh={() => syncFromApi(activeLocationId)}
               onCreate={handleCreateProduct}
               onUpdate={handleUpdateProduct}
@@ -734,6 +760,7 @@ export function App() {
               products={products}
               locations={locations}
               liveConnected={liveConnected}
+              clinicBranding={clinicBranding}
               onRefresh={() => syncFromApi(activeLocationId)}
               onCreateInvoice={handleCreateInvoice}
               onDeleteInvoice={handleDeleteInvoice}
@@ -757,6 +784,8 @@ export function App() {
             <LocationsView
               locations={locations}
               liveConnected={liveConnected}
+              clinicBranding={clinicBranding}
+              onBrandingUpdated={setClinicBranding}
               onCreate={handleCreateLocation}
               onUpdate={handleUpdateLocation}
               onDelete={handleDeleteLocation}
@@ -797,6 +826,38 @@ export function App() {
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setLoginModalOpen(false)} className="rounded-xl border px-4 py-2 text-xs font-semibold">Batal</button>
               <button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800">Masuk &amp; Sinkronkan</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {pwModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setPwStatus(null);
+              try {
+                await api.post('/auth/change-password', pwForm);
+                setPwStatus({ type: 'ok', msg: 'Password berhasil diubah.' });
+                window.setTimeout(() => setPwModalOpen(false), 1200);
+              } catch (err) {
+                setPwStatus({ type: 'err', msg: err instanceof Error ? err.message : 'Gagal mengubah password' });
+              }
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl border bg-white p-6"
+            style={{ borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-popover)' }}
+          >
+            <div className="flex items-center justify-between"><h2 className="text-lg font-bold">Ubah Password Saya</h2><button type="button" onClick={() => setPwModalOpen(false)}><X className="h-4 w-4" /></button></div>
+            {pwStatus && <div className={`rounded-xl p-3 text-xs font-medium ${pwStatus.type === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{pwStatus.msg}</div>}
+            <div className="space-y-3 text-sm">
+              <label className="block"><span className="text-xs font-semibold text-slate-600">Password Saat Ini</span><input type="password" required value={pwForm.currentPassword} onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></label>
+              <label className="block"><span className="text-xs font-semibold text-slate-600">Password Baru (min. 8–10 karakter)</span><input type="password" required minLength={8} value={pwForm.newPassword} onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></label>
+              <label className="block"><span className="text-xs font-semibold text-slate-600">Konfirmasi Password Baru</span><input type="password" required minLength={8} value={pwForm.newPassword_confirmation} onChange={(e) => setPwForm({ ...pwForm, newPassword_confirmation: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPwModalOpen(false)} className="rounded-xl border px-4 py-2 text-xs font-semibold">Batal</button>
+              <button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800">Simpan Password</button>
             </div>
           </form>
         </div>

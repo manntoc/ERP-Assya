@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, CalendarOff, Database, Pencil, Plus, QrCode, Sliders, Trash2, X } from 'lucide-react';
-import type { LocationItem } from '../types/erp';
+import { Building2, CalendarOff, Database, Image, Pencil, Plus, QrCode, Sliders, Trash2, Upload, X } from 'lucide-react';
+import type { ClinicBranding, LocationItem } from '../types/erp';
+import { DEFAULT_BRANDING } from '../components/ClinicLetterhead';
 import { KrelosesToolbar, exportRowsToCsv } from '../components/KrelosesToolbar';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
@@ -8,6 +9,8 @@ import { api } from '../services/api';
 interface LocationsViewProps {
   locations: LocationItem[];
   liveConnected: boolean;
+  clinicBranding?: ClinicBranding;
+  onBrandingUpdated?: (b: ClinicBranding) => void;
   onCreate: (payload: Omit<LocationItem, 'id'>) => Promise<void>;
   onUpdate: (id: string, payload: Omit<LocationItem, 'id'>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -51,12 +54,15 @@ interface QueueConfigRow {
   autoCallNext: boolean;
 }
 
-type LocTab = 'locations' | 'facilities' | 'closed' | 'queueCfg' | 'qr' | 'static';
+type LocTab = 'locations' | 'facilities' | 'closed' | 'queueCfg' | 'qr' | 'static' | 'branding';
 
 const EMPTY_LOC: Omit<LocationItem, 'id'> = { code: '', name: '', locationType: 'CLINIC', city: '', phone: '', status: 'ACTIVE' };
 
-export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveConnected, onCreate, onUpdate, onDelete }) => {
+export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveConnected, clinicBranding, onBrandingUpdated, onCreate, onUpdate, onDelete }) => {
   const [tab, setTab] = useState<LocTab>('locations');
+  const [brandingForm, setBrandingForm] = useState<ClinicBranding>(clinicBranding ?? DEFAULT_BRANDING);
+  const [brandingSaved, setBrandingSaved] = useState<string | null>(null);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<LocationItem | null>(null);
@@ -107,6 +113,10 @@ export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveCon
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  useEffect(() => {
+    if (clinicBranding) setBrandingForm(clinicBranding);
+  }, [clinicBranding]);
 
   const filteredLocs = locations.filter((l) => l.name.toLowerCase().includes(search.toLowerCase()) || l.code.toLowerCase().includes(search.toLowerCase()));
 
@@ -183,6 +193,7 @@ export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveCon
             ['queueCfg', 'Konfigurasi Antrean', <Sliders className="h-3.5 w-3.5" />],
             ['qr', 'QR Timesheet', <QrCode className="h-3.5 w-3.5" />],
             ['static', 'Data Statis', <Database className="h-3.5 w-3.5" />],
+            ['branding', 'Branding & Kop Klinik', <Image className="h-3.5 w-3.5" />],
           ] as Array<[LocTab, string, React.ReactNode]>).map(([key, label, icon]) => (
             <button
               key={key}
@@ -378,6 +389,73 @@ export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveCon
             </table>
           </div>
         </div>
+      )}
+
+      {tab === 'branding' && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBrandingSaved(null);
+            if (!liveConnected) return;
+            const saved = await api.updateClinicBranding(brandingForm);
+            setBrandingForm(saved);
+            if (onBrandingUpdated) onBrandingUpdated(saved);
+            setBrandingSaved('Branding & kop cetakan klinik berhasil disimpan.');
+          }}
+          className="max-w-2xl space-y-4 rounded-2xl border bg-white p-6 text-xs"
+          style={{ borderColor: 'var(--border-default)' }}
+        >
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Branding Logo &amp; Kop Cetakan Klinik</h2>
+            <p className="text-slate-500">Tampil pada header aplikasi serta cetakan Kwitansi POS, Lembar Resep, Etiket Obat, dan Surat Persetujuan.</p>
+          </div>
+          {brandingSaved && <div className="rounded-xl bg-emerald-50 px-3 py-2 font-semibold text-emerald-700">{brandingSaved}</div>}
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border bg-slate-50 p-3">
+            {brandingForm.logoUrl ? (
+              <img src={brandingForm.logoUrl} alt="Logo Klinik" className="h-14 w-14 rounded-xl border bg-white object-contain p-1" />
+            ) : (
+              <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-teal-700 text-lg font-bold text-white">{brandingForm.clinicName.charAt(0) || 'A'}</div>
+            )}
+            <div className="flex-1 space-y-1.5">
+              <div className="font-semibold text-slate-700">Unggah Logo Klinik (PNG / JPG / SVG / WEBP)</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100">
+                  <Upload className="h-3.5 w-3.5" /> {uploadingLogo ? 'Mengunggah...' : 'Pilih File Logo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file || !liveConnected) return;
+                      setUploadingLogo(true);
+                      try {
+                        const fd = new FormData();
+                        fd.append('file', file);
+                        const up = await api.upload<{ url: string }>('/uploads', fd);
+                        setBrandingForm((prev) => ({ ...prev, logoUrl: up.url }));
+                      } finally {
+                        setUploadingLogo(false);
+                      }
+                    }}
+                  />
+                </label>
+                {brandingForm.logoUrl && (
+                  <button type="button" onClick={() => setBrandingForm({ ...brandingForm, logoUrl: null })} className="rounded-lg border px-2.5 py-1.5 text-rose-600 hover:bg-rose-50">Hapus Logo</button>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div><label className="font-semibold text-slate-600">Nama Klinik *</label><input required value={brandingForm.clinicName} onChange={(e) => setBrandingForm({ ...brandingForm, clinicName: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></div>
+            <div><label className="font-semibold text-slate-600">Subjudul / Tagline</label><input value={brandingForm.tagline} onChange={(e) => setBrandingForm({ ...brandingForm, tagline: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></div>
+            <div><label className="font-semibold text-slate-600">Telepon Resmi</label><input value={brandingForm.phone} onChange={(e) => setBrandingForm({ ...brandingForm, phone: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></div>
+            <div><label className="font-semibold text-slate-600">Email Resmi</label><input type="email" value={brandingForm.email} onChange={(e) => setBrandingForm({ ...brandingForm, email: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></div>
+            <div className="sm:col-span-2"><label className="font-semibold text-slate-600">Alamat Lengkap Kop</label><input value={brandingForm.addressLine} onChange={(e) => setBrandingForm({ ...brandingForm, addressLine: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></div>
+            <div className="sm:col-span-2"><label className="font-semibold text-slate-600">Catatan Kaki Kwitansi / Resep</label><input value={brandingForm.receiptFooter} onChange={(e) => setBrandingForm({ ...brandingForm, receiptFooter: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></div>
+          </div>
+          <button type="submit" className="rounded-xl bg-teal-700 px-5 py-2 font-semibold text-white hover:bg-teal-800">Simpan Branding Klinik</button>
+        </form>
       )}
 
       {modalOpen && (

@@ -13,11 +13,16 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::post('/auth/login', [AuthIamController::class, 'login']);
+    Route::post('/auth/refresh', [AuthIamController::class, 'refresh']);
     Route::get('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterShow']);
     Route::post('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterSubmit']);
 
     Route::middleware('jwt.auth')->group(function () {
         Route::get('/auth/me', [AuthIamController::class, 'me']);
+        Route::post('/auth/logout', [AuthIamController::class, 'logout']);
+        Route::post('/auth/change-password', [AuthIamController::class, 'changePassword']);
+        Route::get('/clinic-branding', [AuthIamController::class, 'clinicBranding']);
+        Route::put('/clinic-branding', [AuthIamController::class, 'updateClinicBranding'])->middleware('rbac:LOC,branch,UPDATE');
 
         // IAM, Staff, Leaves, Timesheets & Security Groups
         Route::get('/iam/access-control', [AuthIamController::class, 'getAccessControl'])->middleware('rbac:IAM,access_control,READ');
@@ -41,6 +46,7 @@ Route::prefix('v1')->group(function () {
         Route::put('/staff/{staffId}', [AuthIamController::class, 'staffUpdate'])->middleware('rbac:IAM,staff,UPDATE');
         Route::put('/staff/{staffId}/access', [AuthIamController::class, 'updateStaffAccess'])->middleware('rbac:IAM,staff,CONFIGURE');
         Route::post('/staff/{staffId}/account', [AuthIamController::class, 'createStaffAccount'])->middleware('rbac:IAM,staff,CONFIGURE');
+        Route::post('/staff/{staffId}/reset-password', [AuthIamController::class, 'resetStaffPassword'])->middleware('rbac:IAM,staff,UPDATE');
         Route::delete('/staff/{staffId}', [AuthIamController::class, 'staffDestroy'])->middleware('rbac:IAM,staff,DELETE');
 
         Route::get('/timesheets', [AuthIamController::class, 'timesheets']);

@@ -141,6 +141,8 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
   const [qrMessage, setQrMessage] = useState<string | null>(null);
   const [acctForm, setAcctForm] = useState({ username: '', email: '', password: '', securityGroupId: '' });
   const [acctMsg, setAcctMsg] = useState<string | null>(null);
+  const [resetPwInput, setResetPwInput] = useState('');
+  const [resetPwMsg, setResetPwMsg] = useState<string | null>(null);
 
   const loadSubmodules = async () => {
     if (!liveConnected) return;
@@ -747,19 +749,47 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
                   </div>
                 </div>
                 {editing?.userId ? (
-                  <div>
-                    <div className="mb-1.5 font-bold text-slate-600">Grup Keamanan RBAC Akun Login</div>
-                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                      {groups.map((grp) => (
-                        <label key={grp.id} className="flex items-center gap-2 rounded-lg border p-2">
-                          <input
-                            type="checkbox"
-                            checked={selectedGroupIds.includes(grp.id)}
-                            onChange={() => setSelectedGroupIds((prev) => prev.includes(grp.id) ? prev.filter((x) => x !== grp.id) : [...prev, grp.id])}
-                          />
-                          <span className="font-semibold">{grp.name}</span>
-                        </label>
-                      ))}
+                  <div className="space-y-3">
+                    <div>
+                      <div className="mb-1.5 font-bold text-slate-600">Grup Keamanan RBAC Akun Login</div>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {groups.map((grp) => (
+                          <label key={grp.id} className="flex items-center gap-2 rounded-lg border p-2">
+                            <input
+                              type="checkbox"
+                              checked={selectedGroupIds.includes(grp.id)}
+                              onChange={() => setSelectedGroupIds((prev) => prev.includes(grp.id) ? prev.filter((x) => x !== grp.id) : [...prev, grp.id])}
+                            />
+                            <span className="font-semibold">{grp.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-2 rounded-xl border bg-slate-50 p-3">
+                      <div className="font-bold text-slate-700">Reset Password Akun Staf</div>
+                      {resetPwMsg && <div className="rounded bg-teal-50 px-2.5 py-1.5 text-[11px] font-semibold text-teal-800">{resetPwMsg}</div>}
+                      <div className="flex gap-2">
+                        <input type="password" placeholder="Password Baru (min. 8 karakter)" value={resetPwInput} onChange={(e) => setResetPwInput(e.target.value)} className="flex-1 rounded-lg border bg-white px-2.5 py-1.5" />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!liveConnected || resetPwInput.length < 8) {
+                              setResetPwMsg('Masukkan password minimal 8 karakter.');
+                              return;
+                            }
+                            try {
+                              await api.post(`/staff/${editing.id}/reset-password`, { newPassword: resetPwInput });
+                              setResetPwMsg('Password staf berhasil direset.');
+                              setResetPwInput('');
+                            } catch (err) {
+                              setResetPwMsg(err instanceof Error ? err.message : 'Gagal reset password');
+                            }
+                          }}
+                          className="rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-white shrink-0"
+                        >
+                          Reset Password
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : editing ? (

@@ -341,6 +341,16 @@
 
 ---
 
+## Progress Fase 35 — Session Refresh Token, Manajemen Password & Branding Kop Klinik (Prioritas 1)
+
+| Fitur | Target File | Status | Catatan |
+|---|---|---|---|
+| Refresh Token Rotation & Auto-Refresh Frontend | `backend/database/migrations/2026_12_14_000010_add_refresh_tokens_and_clinic_branding.php`, `backend/app/Domains/IAM/Controllers/AuthIamController.php`, `backend/routes/api.php`, `frontend/src/services/api.ts` | COMPLETED | Tabel `user_refresh_tokens`, endpoint `POST /auth/refresh` (rotasi SHA-256 + pencabutan token lama) & `POST /auth/logout`, serta interceptor *single-flight retry* 401 otomatis di frontend |
+| Ganti Password Mandiri & Reset Password Staf | `backend/app/Domains/IAM/Controllers/AuthIamController.php`, `frontend/src/App.tsx`, `frontend/src/modules/StaffView.tsx` | COMPLETED | Endpoint `POST /auth/change-password` + modal UI `Ubah Password Saya` di header serta `POST /staff/{id}/reset-password` di panel akses staf |
+| Branding Logo Klinik & Kop Cetakan Terpadu | `frontend/src/components/ClinicLetterhead.tsx`, `frontend/src/modules/LocationsView.tsx`, `FinancePosView.tsx`, `ProductsView.tsx`, `CalendarView.tsx` | COMPLETED | Endpoint `GET/PUT /clinic-branding`, upload logo + edit kop pada tab **Branding & Kop Klinik**, serta render otomatis pada header, Kwitansi POS, Lembar Resep, Etiket Obat, & Surat Persetujuan |
+
+---
+
 ## Arsip Detail Fase 1 (Tahap 2C–2I)
 
 ### Progress Tahap 2C — Servis

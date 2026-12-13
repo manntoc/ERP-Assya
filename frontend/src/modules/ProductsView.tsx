@@ -26,7 +26,8 @@ import {
   Warehouse,
   X,
 } from 'lucide-react';
-import type { CustomerItem, LocationItem, ProductItem, StaffItem } from '../types/erp';
+import type { ClinicBranding, CustomerItem, LocationItem, ProductItem, StaffItem } from '../types/erp';
+import { ClinicLetterhead } from '../components/ClinicLetterhead';
 import { KrelosesToolbar, exportRowsToCsv } from '../components/KrelosesToolbar';
 import { MaskedCostCell } from '../components/MaskedCostCell';
 import { StatusPill } from '../components/StatusPill';
@@ -40,6 +41,7 @@ interface ProductsViewProps {
   staffList: StaffItem[];
   liveConnected: boolean;
   routeState?: ParsedRoute;
+  clinicBranding?: ClinicBranding;
   onRefresh: () => Promise<void>;
   onCreate: (payload: Record<string, unknown>) => Promise<void>;
   onUpdate: (id: string, payload: Record<string, unknown>) => Promise<void>;
@@ -146,7 +148,7 @@ const emptyProductForm = (locationId: string) => ({
   status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
 });
 
-export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations, customers, staffList, liveConnected, routeState, onRefresh, onCreate, onUpdate, onDelete }) => {
+export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations, customers, staffList, liveConnected, routeState, clinicBranding, onRefresh, onCreate, onUpdate, onDelete }) => {
   const [tab, setTab] = useState<ProdTab>(() => (routeState?.subTab as ProdTab) || 'catalog');
   const [search, setSearch] = useState('');
   const [showFilter, setShowFilter] = useState(false);
@@ -1399,9 +1401,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
       {printRx && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md space-y-4 rounded-2xl border bg-white p-6">
-            <div className="flex items-center justify-between border-b pb-3"><div><h2 className="text-base font-bold">Lembar Resep Klinis / Veteriner</h2><p className="text-xs text-slate-500 tabular-nums">{printRx.rxNumber} • {printRx.status}</p></div><button type="button" onClick={() => setPrintRx(null)}><X className="h-4 w-4" /></button></div>
+            <div className="flex items-start justify-between border-b pb-3"><ClinicLetterhead branding={clinicBranding} subtitle={`Lembar Resep Klinis / Veteriner • ${printRx.rxNumber} (${printRx.status})`} /><button type="button" onClick={() => setPrintRx(null)}><X className="h-4 w-4" /></button></div>
             <div className="space-y-1 text-xs"><div className="flex justify-between"><span className="text-slate-500">Pasien</span><span className="font-semibold">{printRx.patientName}</span></div><div className="flex justify-between"><span className="text-slate-500">Pemilik</span><span className="font-semibold">{printRx.customerName}</span></div><div className="flex justify-between"><span className="text-slate-500">Dokter Penulis</span><span className="font-semibold">{printRx.prescriberName}</span></div>{printRx.signedAt && <div className="flex justify-between"><span className="text-slate-500">Ditandatangani</span><span className="tabular-nums text-emerald-700">{new Date(printRx.signedAt).toLocaleString('id-ID')}</span></div>}</div>
             <div className="border-y py-3 space-y-2">{printRx.items.map((it, idx) => <div key={idx} className="rounded-lg bg-slate-50 p-2.5 text-xs"><div className="font-bold">R/ {it.product_name} &times; {it.quantity} {it.is_psychotropic ? '(PSIKOTROPIKA)' : ''}</div><div className="text-slate-600 mt-0.5">S. {it.dosage_instruction}</div></div>)}</div>
+            {clinicBranding?.receiptFooter && <p className="text-[11px] text-slate-500 italic">{clinicBranding.receiptFooter}</p>}
             <div className="flex justify-end gap-2"><button type="button" onClick={() => setPrintRx(null)} className="rounded-xl border px-4 py-2 text-xs">Tutup</button><button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white"><Printer className="inline h-3.5 w-3.5" /> Cetak / PDF</button></div>
           </div>
         </div>

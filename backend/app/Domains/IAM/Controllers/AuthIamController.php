@@ -15,6 +15,33 @@ class AuthIamController extends Controller
 {
     public function __construct(private readonly JwtService $jwt) {}
 
+    private function issueSessionPair(string $userId, string $tenantId, ?string $staffId, bool $isOwner): array
+    {
+        $accessToken = $this->jwt->issueAccessToken([
+            'sub' => $userId,
+            'tid' => $tenantId,
+            'sid' => $staffId,
+            'owner' => $isOwner,
+        ], 900);
+
+        $refreshToken = bin2hex(random_bytes(32));
+        DB::table('user_refresh_tokens')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $tenantId,
+            'user_id' => $userId,
+            'token_hash' => hash('sha256', $refreshToken),
+            'expires_at' => now()->addDays(30),
+            'created_at' => now(),
+        ]);
+
+        return [
+            'accessToken' => $accessToken,
+            'refreshToken' => $refreshToken,
+            'expiresInSeconds' => 900,
+            'tokenType' => 'Bearer',
+        ];
+    }
+
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -53,22 +80,133 @@ class AuthIamController extends Controller
 
         DB::table('users')->where('id', $user->id)->update(['failed_attempts' => 0, 'locked_until' => null, 'last_login_at' => now()]);
         $staff = DB::table('staff_profiles')->where('user_id', $user->id)->first();
-        $accessToken = $this->jwt->issueAccessToken([
-            'sub' => $user->id,
-            'tid' => $tenant->id,
-            'sid' => $staff?->id,
-            'owner' => (bool) $user->is_tenant_owner,
-        ], 900);
+
+        return response()->json([
+            'success' => true,
+            'data' => $this->issueSessionPair($user->id, $tenant->id, $staff?->id, (bool) $user->is_tenant_owner),
+        ]);
+    }
+
+    public function refresh(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'refreshToken' => ['required', 'string', 'min:32'],
+        ]);
+
+        $hash = hash('sha256', $validated['refreshToken']);
+        $tokenRow = DB::table('user_refresh_tokens')
+            ->where('token_hash', $hash)
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', now())
+            ->first();
+
+        if (! $tokenRow) {
+            return response()->json(['success' => false, 'error' => ['code' => 'INVALID_REFRESH_TOKEN', 'message' => 'Sesi refresh tidak valid atau telah berakhir']], 401);
+        }
+
+        $user = DB::table('users')->where('id', $tokenRow->user_id)->where('tenant_id', $tokenRow->tenant_id)->whereNull('deleted_at')->first();
+        $tenant = DB::table('tenants')->where('id', $tokenRow->tenant_id)->first();
+        if (! $user || ! $user->is_active || ! $tenant || $tenant->status !== 'ACTIVE') {
+            return response()->json(['success' => false, 'error' => ['code' => 'UNAUTHORIZED', 'message' => 'Akun atau tenant tidak aktif']], 401);
+        }
+
+        $staff = DB::table('staff_profiles')->where('user_id', $user->id)->first();
+        $pair = DB::transaction(function () use ($tokenRow, $user, $tenant, $staff) {
+            DB::table('user_refresh_tokens')->where('id', $tokenRow->id)->update(['revoked_at' => now()]);
+            return $this->issueSessionPair($user->id, $tenant->id, $staff?->id, (bool) $user->is_tenant_owner);
+        });
+
+        return response()->json(['success' => true, 'data' => $pair]);
+    }
+
+    public function logout(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $refreshToken = $request->input('refreshToken');
+        $query = DB::table('user_refresh_tokens')
+            ->where('user_id', $ctx['userId'])
+            ->where('tenant_id', $ctx['tenantId'])
+            ->whereNull('revoked_at');
+        if (is_string($refreshToken) && $refreshToken !== '') {
+            $query->where('token_hash', hash('sha256', $refreshToken));
+        }
+        $query->update(['revoked_at' => now()]);
+
+        return response()->json(['success' => true, 'data' => ['loggedOut' => true]]);
+    }
+
+    public function changePassword(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $minLen = max(8, (int) (DB::table('access_control_policies')->where('tenant_id', $ctx['tenantId'])->value('password_min_length') ?? 8));
+        $validated = $request->validate([
+            'currentPassword' => ['required', 'string'],
+            'newPassword' => ['required', 'string', "min:{$minLen}", 'confirmed'],
+        ]);
+
+        $user = DB::table('users')->where('id', $ctx['userId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
+        if (! Hash::check($validated['currentPassword'], $user->password_hash)) {
+            return response()->json(['success' => false, 'error' => ['code' => 'INVALID_CURRENT_PASSWORD', 'message' => 'Password saat ini tidak cocok']], 422);
+        }
+
+        DB::transaction(function () use ($ctx, $user, $validated) {
+            DB::table('users')->where('id', $user->id)->update([
+                'password_hash' => Hash::make($validated['newPassword']),
+                'updated_at' => now(),
+            ]);
+            DB::table('user_refresh_tokens')->where('user_id', $user->id)->whereNull('revoked_at')->update(['revoked_at' => now()]);
+        });
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'IAM', 'users', $user->id, 'PASSWORD_CHANGED', null, ['selfService' => true], $request);
+        return response()->json(['success' => true, 'data' => ['changed' => true]]);
+    }
+
+    public function clinicBranding(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $tenant = DB::table('tenants')->where('id', $ctx['tenantId'])->firstOrFail();
+        $primaryLoc = DB::table('locations')->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->orderBy('created_at')->first();
 
         return response()->json([
             'success' => true,
             'data' => [
-                'accessToken' => $accessToken,
-                'refreshToken' => Str::random(64),
-                'expiresInSeconds' => 900,
-                'tokenType' => 'Bearer',
+                'clinicName' => $tenant->name,
+                'logoUrl' => $tenant->logo_url,
+                'tagline' => $tenant->tagline ?? 'Klinik Hewan & Layanan Kesehatan Terpadu',
+                'phone' => $tenant->phone ?: ($primaryLoc->phone ?? ''),
+                'email' => $tenant->email ?? '',
+                'addressLine' => $tenant->address_line ?: ($primaryLoc?->address_line ? "{$primaryLoc->address_line}, {$primaryLoc->city}" : ''),
+                'receiptFooter' => $tenant->receipt_footer ?? 'Terima kasih atas kepercayaan Anda merawat hewan kesayangan bersama kami.',
             ],
         ]);
+    }
+
+    public function updateClinicBranding(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'clinicName' => ['required', 'string', 'max:150'],
+            'logoUrl' => ['nullable', 'string', 'max:255'],
+            'tagline' => ['nullable', 'string', 'max:180'],
+            'phone' => ['nullable', 'string', 'max:60'],
+            'email' => ['nullable', 'email', 'max:150'],
+            'addressLine' => ['nullable', 'string', 'max:255'],
+            'receiptFooter' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        DB::table('tenants')->where('id', $ctx['tenantId'])->update([
+            'name' => $validated['clinicName'],
+            'logo_url' => $validated['logoUrl'] ?? null,
+            'tagline' => $validated['tagline'] ?? null,
+            'phone' => $validated['phone'] ?? null,
+            'email' => $validated['email'] ?? null,
+            'address_line' => $validated['addressLine'] ?? null,
+            'receipt_footer' => $validated['receiptFooter'] ?? null,
+            'updated_at' => now(),
+        ]);
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'LOC', 'tenants', $ctx['tenantId'], 'CLINIC_BRANDING_UPDATED', null, ['clinicName' => $validated['clinicName']], $request);
+        return $this->clinicBranding($request);
     }
 
     public function me(Request $request): JsonResponse
@@ -860,5 +998,32 @@ class AuthIamController extends Controller
 
         AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'IAM', 'users', $userId, 'CREATE', null, ['staffId' => $staff->id, 'email' => $validated['email']], $request);
         return response()->json(['success' => true, 'data' => ['userId' => $userId]], 201);
+    }
+
+    public function resetStaffPassword(Request $request, string $staffId): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $minLen = max(8, (int) (DB::table('access_control_policies')->where('tenant_id', $ctx['tenantId'])->value('password_min_length') ?? 8));
+        $validated = $request->validate([
+            'newPassword' => ['required', 'string', "min:{$minLen}"],
+        ]);
+
+        $staff = DB::table('staff_profiles')->where('id', $staffId)->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+        if (! $staff->user_id) {
+            return response()->json(['success' => false, 'error' => ['code' => 'NO_ACCOUNT', 'message' => 'Staf ini belum memiliki akun login']], 422);
+        }
+
+        DB::transaction(function () use ($ctx, $staff, $validated) {
+            DB::table('users')->where('id', $staff->user_id)->where('tenant_id', $ctx['tenantId'])->update([
+                'password_hash' => Hash::make($validated['newPassword']),
+                'failed_attempts' => 0,
+                'locked_until' => null,
+                'updated_at' => now(),
+            ]);
+            DB::table('user_refresh_tokens')->where('user_id', $staff->user_id)->whereNull('revoked_at')->update(['revoked_at' => now()]);
+        });
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'IAM', 'users', $staff->user_id, 'PASSWORD_RESET', null, ['staffId' => $staff->id], $request);
+        return response()->json(['success' => true, 'data' => ['reset' => true]]);
     }
 }

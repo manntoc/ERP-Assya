@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRightLeft, Award, Building2, CreditCard, Download, ExternalLink, FileBadge, FileCheck2, Percent, Plus, Printer, ReceiptText, RotateCcw, Trash2, Upload, WalletCards, X } from 'lucide-react';
-import type { CustomerItem, LocationItem, ProductItem, SalesInvoiceItem, ServiceItem } from '../types/erp';
+import type { ClinicBranding, CustomerItem, LocationItem, ProductItem, SalesInvoiceItem, ServiceItem } from '../types/erp';
+import { ClinicLetterhead } from '../components/ClinicLetterhead';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
 
@@ -11,6 +12,7 @@ interface FinancePosViewProps {
   products: ProductItem[];
   locations: LocationItem[];
   liveConnected: boolean;
+  clinicBranding?: ClinicBranding;
   onRefresh: () => Promise<void>;
   onCreateInvoice: (payload: { customerId: string; subAccountId?: string | null; discountId?: string | null; taxRateId?: string | null; staffId?: string | null; notes?: string; items: Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; quantity: number }> }) => Promise<void>;
   onDeleteInvoice: (invoiceId: string) => Promise<void>;
@@ -35,7 +37,7 @@ interface CommissionLedgerRow { id: string; commissionType: string; staffName: s
 interface RefundRow { id: string; refundNo: string; customerName: string; locationName: string; creditNoteNo: string | null; refundType: string; refundMethod: string; amount: number; refundedAt: string; notes: string | null; }
 
 export const FinancePosView: React.FC<FinancePosViewProps> = ({
-  invoices, customers, services, products, locations, liveConnected, onRefresh, onCreateInvoice, onDeleteInvoice, onPayInvoice,
+  invoices, customers, services, products, locations, liveConnected, clinicBranding, onRefresh, onCreateInvoice, onDeleteInvoice, onPayInvoice,
 }) => {
   const [tab, setTab] = useState<FinTab>('invoices');
   const [selectedId, setSelectedId] = useState<string | null>(invoices[0]?.id ?? null);
@@ -706,11 +708,8 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
       {receiptOpen && selected && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md space-y-4 rounded-2xl border bg-white p-6">
-            <div className="flex items-center justify-between border-b pb-3">
-              <div>
-                <h2 className="text-base font-bold">Assya Clinic &amp; Veterinary ERP</h2>
-                <p className="text-xs text-slate-500">Kwitansi Resmi • {selected.invoiceNo}</p>
-              </div>
+            <div className="flex items-start justify-between border-b pb-3">
+              <ClinicLetterhead branding={clinicBranding} subtitle={`Kwitansi Resmi • ${selected.invoiceNo}`} />
               <button type="button" onClick={() => setReceiptOpen(false)}><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-1.5 text-xs">
@@ -726,6 +725,7 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
               <div className="flex justify-between"><span>Sudah Dibayar</span><span className="tabular-nums text-emerald-700">Rp {selected.paidAmount.toLocaleString('id-ID')}</span></div>
               <div className="flex justify-between text-sm font-bold text-teal-800 pt-1"><span>Sisa Tagihan</span><span className="tabular-nums">Rp {selected.balanceDue.toLocaleString('id-ID')}</span></div>
             </div>
+            {clinicBranding?.receiptFooter && <p className="text-center text-[11px] text-slate-500 italic">{clinicBranding.receiptFooter}</p>}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setReceiptOpen(false)} className="rounded-xl border px-4 py-2 text-xs">Tutup</button>
               <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white"><Printer className="h-3.5 w-3.5" /> Cetak / PDF</button>
