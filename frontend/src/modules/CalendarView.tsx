@@ -1,0 +1,1290 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  ArrowLeft,
+  BedDouble,
+  Bell,
+  Calendar as CalendarIcon,
+  ClipboardCheck,
+  Clock,
+  FileCheck2,
+  FileText,
+  History,
+  LayoutGrid,
+  List,
+  ListChecks,
+  Mic,
+  MicOff,
+  MoreHorizontal,
+  Pencil,
+  Pill,
+  Plus,
+  Printer,
+  ReceiptText,
+  Repeat,
+  Search,
+  ShieldAlert,
+  ShoppingBag,
+  Stethoscope,
+  Trash2,
+  UserCheck,
+  Wallet,
+  X,
+} from 'lucide-react';
+import type { AppointmentItem, CustomerItem, LocationItem, ProductItem, ServiceItem, StaffItem } from '../types/erp';
+import { StatusPill } from '../components/StatusPill';
+import { useVoiceDictation } from '../hooks/useVoiceDictation';
+import { api } from '../services/api';
+import { setHashRoute, type ParsedRoute } from '../utils/deepLink';
+
+interface CalendarViewProps {
+  appointments: AppointmentItem[];
+  customers: CustomerItem[];
+  services: ServiceItem[];
+  products?: ProductItem[];
+  staffList: StaffItem[];
+  locations: LocationItem[];
+  liveConnected: boolean;
+  restrictToOwnBookings: boolean;
+  routeState?: ParsedRoute;
+  onCreateAppointment: (payload: { facilityId?: string | null; customerId: string; subAccountId?: string | null; serviceId: string; staffId?: string | null; startAt: string; endAt: string; notes: string }) => Promise<void>;
+  onUpdateAppointment: (appointmentId: string, payload: { facilityId?: string | null; staffId?: string | null; startAt: string; endAt: string; notes: string }) => Promise<void>;
+  onDeleteAppointment: (appointmentId: string) => Promise<void>;
+  onStatusChange: (appointmentId: string, nextStatus: string) => void;
+  onRefresh?: () => Promise<void>;
+  onOpenFinance?: () => void;
+}
+
+type CalTab = 'schedule' | 'patientQueue' | 'waitlist' | 'soap';
+type QueueLane = 'ONLINE' | 'SCHEDULED' | 'ARRIVED' | 'STARTED' | 'DISPENSE' | 'PAYMENT' | 'DONE' | 'INPATIENT';
+type OverviewTab = 'overview' | 'letters' | 'history' | 'notifications' | 'oldCart' | 'pastBookings';
+
+interface PatientQueueRow {
+  id: string;
+  locationId: string;
+  startAt: string;
+  status: string;
+  queueStage: QueueLane;
+  isConfirmed: boolean;
+  isRunningLate: boolean;
+  isWalkIn: boolean;
+  isNoSaleRequired: boolean;
+  isEmergency: boolean;
+  isOffsite: boolean;
+  isPendingDoctorDecision?: boolean;
+  arrivedAt?: string | null;
+  startedAt?: string | null;
+  customerId: string;
+  customerName: string;
+  subAccountId: string | null;
+  patientName: string | null;
+  species: string | null;
+  breed: string | null;
+  serviceId: string;
+  serviceName: string;
+  serviceColor: string | null;
+  servicesCount?: number;
+  hasPrescriptionItem?: boolean;
+  pendingDispenseCount?: number;
+  cartTotal?: number;
+  linkedInvoiceId?: string | null;
+  linkedInvoiceNo?: string | null;
+  linkedInvoiceStatus?: string | null;
+  staffId: string | null;
+  staffName: string;
+  facilityId: string | null;
+  facilityName: string;
+  leadDoctorId: string | null;
+  leadDoctorName: string;
+  inpatientAdmittedAt: string | null;
+  durationInDays: number;
+  inpatientDiagnosis: string | null;
+  inpatientTreatment: string | null;
+  diagnosisText?: string | null;
+  visitReason?: string | null;
+  notes: string | null;
+}
+
+interface WaitlistRow { id: string; customerName: string; patientName: string | null; serviceName: string; preferredDate: string; status: string; notes: string | null; }
+interface SoapRow { id: string; patient_name: string; first_name: string; last_name: string; diagnosis_code: string | null; diagnosis_label: string; subjective_text?: string | null; objective_text?: string | null; assessment_text: string | null; plan_text: string | null; created_at: string; }
+interface FacilityOption { id: string; name: string; locationId: string; capacity: number; }
+interface DiagramPin { diagram: 'CAT_DORSAL' | 'DOG_DORSAL' | 'DENTAL_CANINE'; x: number; y: number; label: string; }
+
+interface BookingOverviewData {
+  booking: {
+    id: string;
+    locationId: string;
+    locationName: string;
+    customerId: string;
+    customerName: string;
+    subAccountId: string | null;
+    patientName: string | null;
+    species: string | null;
+    breed: string | null;
+    staffId: string | null;
+    facilityId: string | null;
+    facilityName: string;
+    leadDoctorId: string | null;
+    leadDoctorName: string;
+    startAt: string;
+    status: string;
+    queueStage: QueueLane;
+    isNoSaleRequired: boolean;
+    isEmergency: boolean;
+    isOffsite: boolean;
+    isPendingDoctorDecision: boolean;
+    visitReason: string | null;
+    diagnosisText: string | null;
+    notes: string | null;
+    frontDeskInstructions: string | null;
+    followUpDate: string | null;
+    overdueInvoicesCount: number;
+    linkedInvoiceId: string | null;
+    linkedInvoiceNo: string | null;
+    linkedInvoiceStatus: string | null;
+  };
+  services: Array<{ id: string; serviceId: string; serviceName: string; colorHex: string; staffName: string; durationMinutes: number; unitPrice: number }>;
+  cartItems: Array<{ id: string; itemKind: 'SERVICE' | 'PRODUCT'; description: string; quantity: number; unitPrice: number; lineTotal: number; isPrescribed: boolean; isDispensed: boolean; stockQtyAtLocation: number | null }>;
+  historicalCart: Array<{ id: string; itemKind: 'SERVICE' | 'PRODUCT'; serviceId: string | null; productId: string | null; description: string; quantity: number; unitPrice: number; isPrescribed: boolean; patientName: string | null; date: string }>;
+  vitals: Array<{ id: string; temperatureC: number | null; weightKg: number | null; behavior: string | null; bcsScore: number | null; bloodGlucose: number | null; mapBp: number | null; crtSec: number | null; heartRateBpm: number | null; mucousMembrane: string | null; spo2Percent: number | null; respiratoryRateBpm: number | null; recordedAt: string }>;
+  vitalComparison: Array<{ key: string; title: string; unit: string; latest: string | number | null; previous: string | number | null; change: number | null; recordedAt: string | null }>;
+  clinicalNotes: Array<{ id: string; appointmentId: string | null; subAccountId: string; diagnosisCode: string | null; diagnosisLabel: string; noteCategory: string; subjectiveText: string | null; objectiveText: string | null; assessmentText: string | null; planText: string | null; anatomicalAnnotations: DiagramPin[]; staffName: string; createdAt: string }>;
+  letters: Array<{ id: string; letter_type: string; title: string; body: string; is_signed: boolean; signed_by_name: string | null; signed_at: string | null; author_name: string | null; created_at: string }>;
+  history: Array<{ id: string; action: string; beforeState: Record<string, unknown> | null; afterState: Record<string, unknown> | null; actorName: string; createdAt: string }>;
+  notifications: Array<{ id: string; subject: string | null; channel: string; body: string; sent_at: string; status: string }>;
+  pastBookings: Array<{ id: string; startAt: string; serviceName: string; patientName: string | null; queueStage: QueueLane; status: string }>;
+  productReminders: Array<{ id: string; name: string; reminder_days: number | null; reminder_message: string | null }>;
+  clientContext: {
+    customerId: string;
+    customerName: string;
+    phone: string;
+    email: string;
+    activePet: { id: string; code: string; name: string; species: string | null; breed: string | null; gender: string | null; colorMarkings: string | null; microchipNumber: string | null; allergies: string | null; photoUrl: string | null } | null;
+    subAccounts: Array<{ id: string; sub_account_code: string; name: string; species: string | null; breed: string | null; gender: string | null }>;
+    overdueInvoices: Array<{ id: string; invoice_no: string; balance_due: number; due_date: string | null }>;
+  };
+  summary: { servicesTotal: number; cartTotal: number; grandTotal: number; customerDeposit: number; estimatedBalance: number };
+}
+
+const formatMinutesSince = (iso?: string | null) => {
+  if (!iso) return '-';
+  const diffMin = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  return `${diffMin} menit`;
+};
+
+export const CalendarView: React.FC<CalendarViewProps> = ({
+  appointments, customers, services, products = [], staffList, locations, liveConnected, restrictToOwnBookings, routeState, onCreateAppointment, onUpdateAppointment, onDeleteAppointment, onStatusChange, onRefresh, onOpenFinance,
+}) => {
+  const VALID_LANES: QueueLane[] = ['ONLINE', 'SCHEDULED', 'ARRIVED', 'STARTED', 'DISPENSE', 'PAYMENT', 'DONE', 'INPATIENT'];
+  const [tab, setTab] = useState<CalTab>(() => (routeState?.subTab as CalTab) || 'schedule');
+  const voice = useVoiceDictation();
+  const [viewMode, setViewMode] = useState<'DAY' | 'WEEK' | 'MONTH'>('WEEK');
+  const [displayStyle, setDisplayStyle] = useState<'GRID' | 'LIST'>('GRID');
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [staffFilter, setStaffFilter] = useState('ALL');
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [showSweetpewOnly, setShowSweetpewOnly] = useState(false);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingAppt, setEditingAppt] = useState<AppointmentItem | null>(null);
+  const [customerId, setCustomerId] = useState(customers[0]?.id ?? '');
+  const [subAccountId, setSubAccountId] = useState('');
+  const [serviceId, setServiceId] = useState(services[0]?.id ?? '');
+  const [staffId, setStaffId] = useState(staffList[0]?.id ?? '');
+  const [facilityId, setFacilityId] = useState('');
+  const [facilities, setFacilities] = useState<FacilityOption[]>([]);
+  const [startLocal, setStartLocal] = useState(() => {
+    const d = new Date(Date.now() + 2 * 3600 * 1000);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  });
+  const [visitReason, setVisitReason] = useState('');
+  const [notes, setNotes] = useState('');
+  const [isWalkInFlag, setIsWalkInFlag] = useState(false);
+  const [isEmergencyFlag, setIsEmergencyFlag] = useState(false);
+  const [repeatPeriod, setRepeatPeriod] = useState<'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY'>('NONE');
+  const [repeatOccurrences, setRepeatOccurrences] = useState(3);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [waitlist, setWaitlist] = useState<WaitlistRow[]>([]);
+  const [waitForm, setWaitForm] = useState({ customerId: customers[0]?.id ?? '', serviceId: services[0]?.id ?? '', preferredDate: new Date().toISOString().slice(0, 10), notes: '' });
+
+  const [soapNotes, setSoapNotes] = useState<SoapRow[]>([]);
+  const [soapForm, setSoapForm] = useState({ customerId: customers[0]?.id ?? '', subAccountId: customers[0]?.subAccounts[0]?.id ?? '', diagnosisCode: 'K59.1', diagnosisLabel: '', subjectiveText: '', objectiveText: '', assessmentText: '', planText: '' });
+
+  const [pqTab, setPqTab] = useState<QueueLane>('SCHEDULED');
+  const [pqDateFilter, setPqDateFilter] = useState<'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'ALL'>('ALL');
+  const [pqOffsiteFilter, setPqOffsiteFilter] = useState<'ALL' | 'IN_CLINIC' | 'OFFSITE'>('ALL');
+  const [pqStaffId, setPqStaffId] = useState('');
+  const [pqLeadDoctorId, setPqLeadDoctorId] = useState('');
+  const [pqFacilityId, setPqFacilityId] = useState('');
+  const [pqSearch, setPqSearch] = useState('');
+  const [pqItems, setPqItems] = useState<PatientQueueRow[]>([]);
+  const [pqTotals, setPqTotals] = useState<Record<QueueLane, number>>({ ONLINE: 0, SCHEDULED: 0, ARRIVED: 0, STARTED: 0, DISPENSE: 0, PAYMENT: 0, DONE: 0, INPATIENT: 0 });
+  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
+
+  const [inpatientModal, setInpatientModal] = useState<PatientQueueRow | null>(null);
+  const [inpForm, setInpForm] = useState({ facilityId: '', leadDoctorId: '', inpatientDiagnosis: '', inpatientTreatment: '' });
+  const [overviewData, setOverviewData] = useState<BookingOverviewData | null>(null);
+  const [ovTab, setOvTab] = useState<OverviewTab>('overview');
+  const [addSvcForm, setAddSvcForm] = useState({ serviceId: services[0]?.id ?? '', staffId: staffList[0]?.id ?? '' });
+  const [addCartForm, setAddCartForm] = useState({ itemKind: 'PRODUCT' as 'PRODUCT' | 'SERVICE', itemRefId: products[0]?.id ?? '', quantity: 1, isPrescribed: true });
+  const [vitalForm, setVitalForm] = useState({ temperatureC: '38.5', weightKg: '3.2', behavior: 'Aktif / Responsif', bcsScore: '5', bloodGlucose: '5.4', mapBp: '95', crtSec: '1.5', heartRateBpm: '120', mucousMembrane: 'Pink', spo2Percent: '98', respiratoryRateBpm: '28' });
+  const [frontDeskForm, setFrontDeskForm] = useState({ frontDeskInstructions: '', followUpDate: '' });
+  const [diagnosisInput, setDiagnosisInput] = useState('');
+
+  // Overview Clinical Note + Anatomical Diagram
+  const [ovNoteScope, setOvNoteScope] = useState<'BOOKING' | 'ALL'>('BOOKING');
+  const [ovNoteForm, setOvNoteForm] = useState({ noteCategory: 'Rajal', diagnosisCode: '', diagnosisLabel: '', subjectiveText: '', objectiveText: '', assessmentText: '', planText: '' });
+  const [activeDiagram, setActiveDiagram] = useState<DiagramPin['diagram']>('CAT_DORSAL');
+  const [diagramPins, setDiagramPins] = useState<DiagramPin[]>([]);
+  const [pinLabel, setPinLabel] = useState('Lesi / Area Pemeriksaan');
+
+  // Overview Letters, Deposit, & Rx Label Print
+  const [letterForm, setLetterForm] = useState({ letterType: 'CONSENT' as 'CONSENT' | 'REFERRAL' | 'CERTIFICATE' | 'OTHER', title: 'Surat Persetujuan Tindakan Medis', body: 'Saya selaku pemilik hewan menyetujui tindakan medis & terapi yang direkomendasikan oleh dokter hewan klinik.' });
+  const [depositModalOpen, setDepositModalOpen] = useState(false);
+  const [depositAmount, setDepositAmount] = useState('100000');
+  const [rxLabelModalOpen, setRxLabelModalOpen] = useState(false);
+  const [subSearch, setSubSearch] = useState('');
+
+  const openBookingOverview = async (appointmentId: string, targetTab: OverviewTab = 'overview', syncUrl = true) => {
+    if (!liveConnected) return;
+    const res = await api.get<BookingOverviewData>(`/appointments/${appointmentId}/overview`);
+    setOverviewData(res);
+    setOvTab(targetTab);
+    setDiagnosisInput(res.booking.diagnosisText ?? '');
+    setFrontDeskForm({
+      frontDeskInstructions: res.booking.frontDeskInstructions ?? '',
+      followUpDate: res.booking.followUpDate ?? '',
+    });
+    if (syncUrl) {
+      setHashRoute(targetTab === 'overview' ? `/Calendar/bookingOverview/${appointmentId}` : `/Calendar/bookingOverview/${appointmentId}?tab=${targetTab}`);
+    }
+  };
+
+  const closeBookingOverview = () => {
+    voice.stop();
+    setOverviewData(null);
+    setHashRoute(`/Calendar/patientQueue/${pqTab.toLowerCase()}`);
+  };
+
+  const goCalTab = (next: CalTab) => {
+    setTab(next);
+    if (next === 'schedule') setHashRoute('/Calendar');
+    else if (next === 'patientQueue') setHashRoute(`/Calendar/patientQueue/${pqTab.toLowerCase()}`);
+    else setHashRoute(`/Calendar/${next}`);
+  };
+
+  const goQueueLane = (lane: QueueLane) => {
+    setPqTab(lane);
+    setHashRoute(`/Calendar/patientQueue/${lane.toLowerCase()}`);
+  };
+
+  const goOvTab = (next: OverviewTab) => {
+    setOvTab(next);
+    if (overviewData) {
+      setHashRoute(next === 'overview' ? `/Calendar/bookingOverview/${overviewData.booking.id}` : `/Calendar/bookingOverview/${overviewData.booking.id}?tab=${next}`);
+    }
+  };
+
+  useEffect(() => {
+    if (!routeState || routeState.nav !== 'calendar') return;
+    if (routeState.subTab && (['schedule', 'patientQueue', 'waitlist', 'soap'] as string[]).includes(routeState.subTab)) {
+      setTab(routeState.subTab as CalTab);
+    }
+    if (routeState.subSection === 'BOOKING_OVERVIEW' && routeState.entityId && liveConnected) {
+      const t = (['overview', 'letters', 'history', 'notifications', 'oldCart', 'pastBookings'].includes(routeState.detailTab || '')
+        ? routeState.detailTab
+        : 'overview') as OverviewTab;
+      if (overviewData?.booking.id !== routeState.entityId) {
+        void openBookingOverview(routeState.entityId, t, false);
+      } else if (ovTab !== t) {
+        setOvTab(t);
+      }
+      return;
+    }
+    if (routeState.subSection && VALID_LANES.includes(routeState.subSection as QueueLane)) {
+      setPqTab(routeState.subSection as QueueLane);
+    }
+    if (overviewData && routeState.subSection !== 'BOOKING_OVERVIEW') {
+      setOverviewData(null);
+    }
+  }, [routeState, liveConnected]);
+
+  const openFollowUpBooking = (custId: string, subId: string | null, svcId?: string, stfId?: string | null) => {
+    setEditingAppt(null);
+    setFormError(null);
+    setCustomerId(custId);
+    setSubAccountId(subId ?? '');
+    if (svcId) setServiceId(svcId);
+    if (stfId) setStaffId(stfId);
+    const nextWeek = new Date(Date.now() + 7 * 86400 * 1000);
+    setStartLocal(new Date(nextWeek.getTime() - nextWeek.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+    setVisitReason('Kontrol / Booking-lanjutan');
+    setRepeatPeriod('NONE');
+    setNotes('Booking lanjutan dari kunjungan sebelumnya');
+    setModalOpen(true);
+  };
+
+  const handleCreateInvoiceFromBooking = async (appointmentId: string, locationId: string, customerIdVal: string, subAccountIdVal: string | null) => {
+    if (!liveConnected) return;
+    await api.post('/sales-invoices', {
+      locationId,
+      customerId: customerIdVal,
+      subAccountId: subAccountIdVal,
+      appointmentId,
+      notes: 'Tagihan otomatis dari Booking / Antrean Pasien',
+    });
+    if (overviewData?.booking.id === appointmentId) {
+      await openBookingOverview(appointmentId);
+    }
+    await loadPatientQueue();
+    if (onRefresh) await onRefresh();
+    if (onOpenFinance) onOpenFinance();
+  };
+
+  const loadPatientQueue = async () => {
+    if (!liveConnected) return;
+    const params = new URLSearchParams({ tab: pqTab, dateFilter: pqDateFilter, offsiteFilter: pqOffsiteFilter });
+    if (locations[0]?.id) params.set('locationId', locations[0].id);
+    if (pqStaffId) params.set('staffId', pqStaffId);
+    if (pqLeadDoctorId) params.set('leadDoctorId', pqLeadDoctorId);
+    if (pqFacilityId) params.set('facilityId', pqFacilityId);
+    if (pqSearch.trim()) params.set('search', pqSearch.trim());
+
+    const res = await api.get<{ activeTab: QueueLane; totals: Record<QueueLane, number>; items: PatientQueueRow[] }>(`/patient-queue?${params.toString()}`);
+    setPqItems(res.items);
+    setPqTotals(res.totals);
+  };
+
+  const loadSubmodules = async () => {
+    if (!liveConnected) return;
+    const [wl, sn, facs] = await Promise.all([
+      api.get<WaitlistRow[]>('/waitlist'),
+      api.get<SoapRow[]>('/clinical-notes'),
+      api.get<FacilityOption[]>('/facilities'),
+    ]);
+    setWaitlist(wl);
+    setSoapNotes(sn);
+    setFacilities(facs);
+  };
+
+  useEffect(() => {
+    void loadSubmodules();
+  }, [liveConnected]);
+
+  useEffect(() => {
+    void loadPatientQueue();
+  }, [liveConnected, pqTab, pqDateFilter, pqOffsiteFilter, pqStaffId, pqLeadDoctorId, pqFacilityId, pqSearch, appointments.length]);
+
+  const handleQueueTransition = async (appointmentId: string, action: string, extra?: Record<string, unknown>) => {
+    if (!liveConnected) return;
+    setOpenRowMenuId(null);
+    await api.post(`/patient-queue/${appointmentId}/transition`, { action, ...(extra ?? {}) });
+    await loadPatientQueue();
+    if (overviewData?.booking.id === appointmentId) {
+      await openBookingOverview(appointmentId);
+    }
+    if (onRefresh) await onRefresh();
+  };
+
+  const selectedCustomer = customers.find((c) => c.id === customerId) ?? customers[0];
+  const staffOptions = Array.from(new Set(appointments.map((a) => a.staffName).filter(Boolean))) as string[];
+
+  const visible = appointments.filter((a) => {
+    if (!showCancelled && (a.status === 'CANCELLED' || a.status === 'REJECTED')) return false;
+    if (showSweetpewOnly && a.externalSource !== 'SWEETPEW') return false;
+    if (staffFilter !== 'ALL' && a.staffName !== staffFilter) return false;
+    return true;
+  });
+
+  const openEditAppt = (appt: AppointmentItem) => {
+    setFormError(null);
+    setEditingAppt(appt);
+    setCustomerId(appt.customerId);
+    setSubAccountId(appt.subAccountId ?? '');
+    setServiceId(appt.serviceId);
+    setStaffId(appt.staffId ?? '');
+    setFacilityId('');
+    const dt = new Date(appt.startAt);
+    setStartLocal(new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+    setNotes(appt.notes ?? '');
+    setRepeatPeriod('NONE');
+    setModalOpen(true);
+  };
+
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    const svc = services.find((s) => s.id === (editingAppt ? editingAppt.serviceId : serviceId));
+    const start = new Date(startLocal);
+    const end = new Date(start.getTime() + (svc?.durationMinutes ?? 30) * 60000);
+    try {
+      if (editingAppt) {
+        await onUpdateAppointment(editingAppt.id, { facilityId: facilityId || null, staffId: staffId || null, startAt: start.toISOString(), endAt: end.toISOString(), notes });
+      } else if (liveConnected && (repeatPeriod !== 'NONE' || visitReason || isWalkInFlag || isEmergencyFlag)) {
+        await api.post('/appointments', {
+          locationId: locations[0]?.id,
+          facilityId: facilityId || null,
+          customerId,
+          subAccountId: subAccountId || null,
+          serviceId,
+          staffId: staffId || null,
+          startAt: start.toISOString(),
+          endAt: end.toISOString(),
+          visitReason: visitReason || null,
+          isWalkIn: isWalkInFlag,
+          isEmergency: isEmergencyFlag,
+          queueStage: isWalkInFlag ? 'ARRIVED' : 'SCHEDULED',
+          notes,
+          repeatConfig: repeatPeriod !== 'NONE' ? { period: repeatPeriod, occurrences: repeatOccurrences } : undefined,
+        });
+        await loadPatientQueue();
+        if (onRefresh) await onRefresh();
+      } else {
+        await onCreateAppointment({ facilityId: facilityId || null, customerId, subAccountId: subAccountId || null, serviceId, staffId: staffId || null, startAt: start.toISOString(), endAt: end.toISOString(), notes });
+      }
+      setEditingAppt(null);
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan booking');
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {!overviewData && (
+      <>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Kalender, Antrean Pasien 8-Tahap &amp; Rekam Klinis</h1>
+          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Jadwal booking &amp; perulangan, antrean pasien, Booking Overview 2-kolom lengkap, diagram anatomi, surat persetujuan, &amp; korelasi POS.</p>
+        </div>
+        <div className="inline-flex flex-wrap rounded-xl border bg-white p-1" style={{ borderColor: 'var(--border-default)' }}>
+          {([
+            ['schedule', 'Jadwal Booking', <CalendarIcon className="h-3.5 w-3.5" />],
+            ['patientQueue', 'Antrean Pasien', <ClipboardCheck className="h-3.5 w-3.5" />],
+            ['waitlist', 'Daftar Tunggu', <ListChecks className="h-3.5 w-3.5" />],
+            ['soap', 'Catatan Klinis SOAP', <FileText className="h-3.5 w-3.5" />],
+          ] as Array<[CalTab, string, React.ReactNode]>).map(([k, lbl, icon]) => (
+            <button key={k} type="button" onClick={() => goCalTab(k)} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold" style={tab === k ? { backgroundColor: 'var(--brand-primary)', color: '#FFFFFF' } : { color: 'var(--text-secondary)' }}>
+              {icon} {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {restrictToOwnBookings && (
+        <div className="flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium" style={{ backgroundColor: 'var(--status-info-bg)', color: 'var(--status-info-fg)', borderColor: 'var(--border-default)' }}>
+          <ShieldAlert className="h-4 w-4 shrink-0" /> Kebijakan Kontrol Akses aktif: Anda dibatasi hanya melihat booking milik Anda sendiri.
+        </div>
+      )}
+
+      {/* TAB 1: JADWAL KALENDER */}
+      {tab === 'schedule' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-3.5" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
+              <div className="inline-flex rounded-xl border p-0.5" style={{ borderColor: 'var(--border-default)' }}>
+                {(['GRID', 'LIST'] as const).map((s) => (
+                  <button key={s} type="button" onClick={() => setDisplayStyle(s)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold" style={displayStyle === s ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : undefined}>
+                    {s === 'GRID' ? <><LayoutGrid className="h-3.5 w-3.5" /> TimeGrid</> : <><List className="h-3.5 w-3.5" /> Daftar</>}
+                  </button>
+                ))}
+              </div>
+              {displayStyle === 'GRID' ? (
+                <input type="date" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} className="rounded-xl border px-2.5 py-1.5 text-xs font-semibold" />
+              ) : (
+                <div className="inline-flex rounded-xl border p-0.5" style={{ borderColor: 'var(--border-default)' }}>
+                  {(['DAY', 'WEEK', 'MONTH'] as const).map((m) => (
+                    <button key={m} type="button" onClick={() => setViewMode(m)} className="rounded-lg px-3 py-1 font-semibold" style={viewMode === m ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : undefined}>
+                      {m === 'DAY' ? 'Hari' : m === 'WEEK' ? 'Minggu' : 'Bulan'}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <select value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)} className="rounded-xl border px-2.5 py-1.5" style={{ borderColor: 'var(--border-default)' }}>
+                <option value="ALL">Semua Staf</option>
+                {staffOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} /> Tampilkan Dibatalkan</label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={showSweetpewOnly} onChange={(e) => setShowSweetpewOnly(e.target.checked)} /> Filter Sweetpew</label>
+            </div>
+            <button type="button" onClick={() => { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(staffList[0]?.id ?? ''); setFacilityId(''); setVisitReason(''); setRepeatPeriod('NONE'); setIsWalkInFlag(false); setIsEmergencyFlag(false); setNotes(''); setModalOpen(true); }} className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white" style={{ backgroundColor: 'var(--brand-primary)' }}>
+              <Plus className="h-3.5 w-3.5" /> Buat Booking
+            </button>
+          </div>
+
+          {displayStyle === 'GRID' ? (
+            <div className="overflow-x-auto rounded-2xl border bg-white" style={{ borderColor: 'var(--border-default)' }}>
+              <table className="w-full min-w-[680px] border-collapse text-xs">
+                <thead>
+                  <tr className="border-b bg-slate-50 text-left text-slate-600" style={{ borderColor: 'var(--border-default)' }}>
+                    <th className="w-20 px-3 py-2.5 font-semibold">Jam</th>
+                    {staffList.map((st) => <th key={st.id} className="border-l px-3 py-2.5 font-semibold" style={{ borderColor: 'var(--border-default)' }}>{st.fullName}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: 12 }, (_, idx) => 8 + idx).map((hour) => {
+                    const hh = String(hour).padStart(2, '0');
+                    return (
+                      <tr key={hour} className="border-b hover:bg-slate-50/50" style={{ borderColor: 'var(--border-default)' }}>
+                        <td className="px-3 py-2.5 font-mono text-slate-500">{hh}:00</td>
+                        {staffList.map((st) => {
+                          const slotItems = visible.filter((a) => {
+                            const d = new Date(a.startAt);
+                            return a.staffId === st.id && d.toISOString().slice(0, 10) === selectedDate && d.getHours() === hour;
+                          });
+                          return (
+                            <td key={st.id} onClick={() => { if (slotItems.length === 0) { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(st.id); setStartLocal(`${selectedDate}T${hh}:00`); setNotes(''); setRepeatPeriod('NONE'); setModalOpen(true); } }} className="border-l p-1.5 align-top cursor-pointer hover:bg-teal-50/40" style={{ borderColor: 'var(--border-default)' }}>
+                              {slotItems.map((ap) => (
+                                <div key={ap.id} onClick={(ev) => { ev.stopPropagation(); void openBookingOverview(ap.id); }} className="mb-1 rounded-lg border-l-4 bg-teal-50 px-2 py-1 text-[11px] hover:bg-teal-100" style={{ borderLeftColor: ap.serviceColor || '#0F766E' }}>
+                                  <div className="font-bold text-slate-900">{ap.customerName}</div>
+                                  <div className="text-slate-600">{ap.patientName || ap.serviceName}{ap.facilityName ? ` • ${ap.facilityName}` : ''}</div>
+                                </div>
+                              ))}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {visible.map((appt) => {
+                const start = new Date(appt.startAt);
+                return (
+                  <div key={appt.id} className="flex flex-col justify-between gap-4 rounded-2xl border bg-white p-4 sm:flex-row sm:items-center" style={{ borderColor: 'var(--border-default)', borderLeftWidth: '5px', borderLeftColor: appt.serviceColor || '#0F766E' }}>
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 tabular-nums"><Clock className="h-3 w-3" /> {start.toLocaleString('id-ID', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                        <span className="font-bold text-slate-900">{appt.customerName}</span>
+                        {appt.patientName && <span className="text-xs text-slate-500">• {appt.patientName} ({appt.species || 'Pet'})</span>}
+                      </div>
+                      <div className="text-xs text-slate-600">Servis: <strong>{appt.serviceName}</strong> • Staf: {appt.staffName || 'Belum ditugaskan'}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusPill status={appt.status} />
+                      <button type="button" onClick={() => void openBookingOverview(appt.id)} className="rounded-xl border px-2.5 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50">Overview</button>
+                      <button type="button" onClick={() => openEditAppt(appt)} className="rounded-xl border p-1.5 text-slate-600 hover:bg-slate-50"><Pencil className="h-3.5 w-3.5" /></button>
+                      {appt.status === 'CONFIRMED' && <button type="button" onClick={() => onStatusChange(appt.id, 'CHECKED_IN')} className="rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">Check-In</button>}
+                      {appt.status === 'CHECKED_IN' && <button type="button" onClick={() => onStatusChange(appt.id, 'IN_PROGRESS')} className="rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">Mulai</button>}
+                      {appt.status === 'IN_PROGRESS' && <button type="button" onClick={() => onStatusChange(appt.id, 'COMPLETED')} className="rounded-xl bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700">Selesai</button>}
+                      <button type="button" onClick={() => void onDeleteAppointment(appt.id)} className="rounded-xl border p-1.5 text-rose-600 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: ANTREAN PASIEN 8 TAHAP (DENGAN MENU ⋯ KRELOSES PARITY) */}
+      {tab === 'patientQueue' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-white p-2" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="flex flex-wrap items-center gap-1">
+              {([
+                ['ONLINE', 'Online'],
+                ['SCHEDULED', 'Terjadwal'],
+                ['ARRIVED', 'Kedatangan'],
+                ['STARTED', 'Memulai'],
+                ['DISPENSE', 'Apotek'],
+                ['PAYMENT', 'Pembayaran'],
+                ['DONE', 'Selesai'],
+              ] as Array<[QueueLane, string]>).map(([lane, label]) => (
+                <button key={lane} type="button" onClick={() => goQueueLane(lane)} className="rounded-xl px-3 py-1.5 text-xs font-semibold transition" style={pqTab === lane ? { backgroundColor: 'var(--brand-primary)', color: '#FFFFFF' } : { color: 'var(--text-secondary)' }}>
+                  {label} <span className="ml-1 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] tabular-nums">{pqTotals[lane] ?? 0}</span>
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => goQueueLane('INPATIENT')} className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition" style={pqTab === 'INPATIENT' ? { backgroundColor: '#7C3AED', color: '#FFFFFF' } : { backgroundColor: '#F5F3FF', color: '#5B21B6' }}>
+              <BedDouble className="h-3.5 w-3.5" /> Rawat Inap <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] tabular-nums">{pqTotals.INPATIENT ?? 0}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-white p-3 text-xs" style={{ borderColor: 'var(--border-default)' }}>
+            {pqTab !== 'ONLINE' && pqTab !== 'INPATIENT' && (
+              <>
+                <select value={pqDateFilter} onChange={(e) => setPqDateFilter(e.target.value as typeof pqDateFilter)} className="rounded-lg border px-2.5 py-1.5 font-medium">
+                  <option value="ALL">Semua Tanggal</option><option value="TODAY">Hari Ini</option><option value="YESTERDAY">Sejak Kemarin</option><option value="LAST_7_DAYS">Sejak 7 Hari</option><option value="LAST_30_DAYS">Sejak 30 Hari</option>
+                </select>
+                <select value={pqOffsiteFilter} onChange={(e) => setPqOffsiteFilter(e.target.value as typeof pqOffsiteFilter)} className="rounded-lg border px-2.5 py-1.5 font-medium">
+                  <option value="ALL">Semua Booking</option><option value="IN_CLINIC">Di Klinik</option><option value="OFFSITE">Di Luar Lokasi</option>
+                </select>
+              </>
+            )}
+            {pqTab === 'INPATIENT' && (
+              <>
+                <select value={pqFacilityId} onChange={(e) => setPqFacilityId(e.target.value)} className="rounded-lg border px-2.5 py-1.5 font-medium">
+                  <option value="">Semua Fasilitas Admisi</option>
+                  {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+                <select value={pqLeadDoctorId} onChange={(e) => setPqLeadDoctorId(e.target.value)} className="rounded-lg border px-2.5 py-1.5 font-medium">
+                  <option value="">Semua Dokter Utama</option>
+                  {staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}
+                </select>
+              </>
+            )}
+            <select value={pqStaffId} onChange={(e) => setPqStaffId(e.target.value)} className="rounded-lg border px-2.5 py-1.5 font-medium">
+              <option value="">Semua Staf</option>
+              {staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}
+            </select>
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+              <input placeholder="Cari klien, pasien, atau servis..." value={pqSearch} onChange={(e) => setPqSearch(e.target.value)} className="w-full rounded-lg border pl-8 pr-3 py-1.5" />
+            </div>
+            <button type="button" onClick={() => { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(staffList[0]?.id ?? ''); setFacilityId(''); setVisitReason(''); setRepeatPeriod('NONE'); setNotes(''); setModalOpen(true); }} className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 font-semibold text-white">
+              <Plus className="h-3.5 w-3.5" /> Buat Booking
+            </button>
+          </div>
+
+          {pqTab === 'INPATIENT' ? (
+            <div className="overflow-x-auto rounded-2xl border bg-white" style={{ borderColor: 'var(--border-default)' }}>
+              <table className="w-full text-left text-sm">
+                <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
+                  <tr><th className="px-4 py-3">Inap</th><th className="px-4 py-3">Hari</th><th className="px-4 py-3">Klien &amp; Pasien</th><th className="px-4 py-3">Fasilitas Admisi</th><th className="px-4 py-3">Dokter Utama</th><th className="px-4 py-3">Diagnosis</th><th className="px-4 py-3">Perawatan</th><th className="px-4 py-3 text-right">Aksi</th></tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+                  {pqItems.map((row) => (
+                    <tr key={row.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 text-xs font-semibold tabular-nums text-teal-700"><button type="button" onClick={() => void openBookingOverview(row.id)} className="hover:underline">{new Date(row.inpatientAdmittedAt ?? row.startAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}</button></td>
+                      <td className="px-4 py-3 text-xs font-bold tabular-nums">{row.durationInDays} hr</td>
+                      <td className="px-4 py-3 text-xs"><div className="font-semibold text-slate-900">{row.customerName}</div><div className="text-slate-500">{row.patientName ? `${row.patientName}${row.species ? ` (${row.species})` : ''}` : '-'}</div></td>
+                      <td className="px-4 py-3 text-xs">{row.facilityName}</td>
+                      <td className="px-4 py-3 text-xs">{row.leadDoctorName}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{row.inpatientDiagnosis || '-'}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{row.inpatientTreatment || '-'}</td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex gap-1">
+                          <button type="button" onClick={() => void handleQueueTransition(row.id, 'DISCHARGE_INPATIENT', { sendToPayment: true })} className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white">Pulangkan</button>
+                          <button type="button" onClick={() => { setInpatientModal(row); setInpForm({ facilityId: row.facilityId ?? '', leadDoctorId: row.leadDoctorId ?? row.staffId ?? '', inpatientDiagnosis: row.inpatientDiagnosis ?? '', inpatientTreatment: row.inpatientTreatment ?? '' }); }} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-slate-700">Edit</button>
+                          <button type="button" onClick={() => void handleQueueTransition(row.id, 'RETURN_ARRIVED')} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-amber-700">Ke Kedatangan</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {pqItems.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-400">Tidak ada pasien pada daftar Rawat Inap.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="overflow-visible rounded-2xl border bg-white" style={{ borderColor: 'var(--border-default)' }}>
+              <table className="w-full text-left text-sm">
+                <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
+                  <tr>
+                    <th className="px-4 py-3">Booking</th>
+                    <th className="px-4 py-3">Klien</th>
+                    <th className="px-4 py-3">Servis</th>
+                    <th className="px-4 py-3">Staf</th>
+                    {(pqTab === 'ARRIVED' || pqTab === 'STARTED') ? <th className="px-4 py-3">{pqTab === 'ARRIVED' ? 'Antrean' : 'Durasi'}</th> : <th className="px-4 py-3">Status</th>}
+                    <th className="px-4 py-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+                  {pqItems.map((row) => (
+                    <tr key={row.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 tabular-nums text-xs font-semibold text-teal-700">
+                        <button type="button" onClick={() => void openBookingOverview(row.id)} className="text-left hover:underline">
+                          <div>{new Date(row.startAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</div>
+                          <div className="text-[11px] font-normal text-slate-500">{new Date(row.startAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}</div>
+                        </button>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {row.isWalkIn && <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">langsung datang</span>}
+                          {row.isEmergency && <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">Darurat</span>}
+                          {row.isPendingDoctorDecision && <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">Kasus Inap</span>}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="font-semibold text-slate-900">{row.customerName}</div>
+                        {row.patientName && <div className="text-slate-500">{row.patientName}{row.species ? ` (${row.species})` : ''}</div>}
+                        {row.notes && <div className="mt-0.5 text-[11px] italic text-amber-700">{row.notes}</div>}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="inline-flex items-center gap-1.5 font-medium">
+                          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: row.serviceColor || '#0F766E' }} />
+                          {row.serviceName}
+                          {(row.servicesCount ?? 1) > 1 && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold">+{Number(row.servicesCount) - 1}</span>}
+                        </div>
+                        {row.hasPrescriptionItem && <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-700"><Pill className="h-3 w-3" /> Ada Resep</div>}
+                      </td>
+                      <td className="px-4 py-3 text-xs">{row.staffName}</td>
+                      <td className="px-4 py-3 text-xs">
+                        {pqTab === 'ARRIVED' ? (
+                          <span className="font-semibold tabular-nums text-slate-700">{formatMinutesSince(row.arrivedAt)}</span>
+                        ) : pqTab === 'STARTED' ? (
+                          <span className="font-semibold tabular-nums text-teal-700">{formatMinutesSince(row.startedAt)}</span>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <StatusPill status={row.isConfirmed ? row.queueStage : 'TERDAFTAR SEMENTARA'} />
+                            {row.isRunningLate && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Terlambat</span>}
+                            {row.isNoSaleRequired && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">Bebas Biaya</span>}
+                            {row.linkedInvoiceNo && <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] text-blue-700">{row.linkedInvoiceNo}</span>}
+                          </div>
+                        )}
+                      </td>
+                      <td className="relative px-4 py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {(pqTab === 'ONLINE' || (pqTab === 'SCHEDULED' && !row.isConfirmed)) && <button type="button" onClick={() => void handleQueueTransition(row.id, 'CONFIRM')} className="rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white">Konfirmasi</button>}
+                          {pqTab === 'SCHEDULED' && row.isConfirmed && <button type="button" onClick={() => void handleQueueTransition(row.id, 'MARK_ARRIVED')} className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white">Klien Datang</button>}
+                          {pqTab === 'ARRIVED' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'START_CONSULT')} className="rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white">Mulai</button>}
+                          {pqTab === 'STARTED' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'COMPLETE_CONSULT')} className="rounded-lg bg-indigo-700 px-2.5 py-1 text-[11px] font-semibold text-white">Selesai</button>}
+                          {pqTab === 'DISPENSE' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'DISPENSE_ALL')} className="rounded-lg bg-indigo-700 px-2.5 py-1 text-[11px] font-semibold text-white">Serahkan Obat</button>}
+                          {pqTab === 'PAYMENT' && (
+                            !row.linkedInvoiceId ? (
+                              <button type="button" onClick={() => void handleCreateInvoiceFromBooking(row.id, row.locationId, row.customerId, row.subAccountId)} className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white"><ReceiptText className="inline h-3 w-3 mr-0.5" />Buat Invoice</button>
+                            ) : (
+                              <button type="button" onClick={() => { if (onOpenFinance) onOpenFinance(); }} className="rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white">Bayar di POS</button>
+                            )
+                          )}
+
+                          <button type="button" onClick={() => setOpenRowMenuId(openRowMenuId === row.id ? null : row.id)} className="rounded-lg border p-1 text-slate-600 hover:bg-slate-100" title="Aksi Lainnya"><MoreHorizontal className="h-4 w-4" /></button>
+
+                          {openRowMenuId === row.id && (
+                            <div className="absolute right-4 top-10 z-30 w-48 rounded-xl border bg-white py-1 text-left text-xs shadow-lg" style={{ borderColor: 'var(--border-default)' }}>
+                              <button type="button" onClick={() => { setOpenRowMenuId(null); void openBookingOverview(row.id); }} className="block w-full px-3 py-1.5 hover:bg-slate-50 font-semibold text-teal-700">Buka Booking Overview</button>
+                              {pqTab === 'SCHEDULED' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'TOGGLE_LATE')} className="block w-full px-3 py-1.5 hover:bg-slate-50">{row.isRunningLate ? 'Hapus Tanda Terlambat' : 'Tanda Klien Terlambat'}</button>}
+                              {(pqTab === 'ARRIVED' || pqTab === 'STARTED') && <button type="button" onClick={() => { setOpenRowMenuId(null); setInpatientModal(row); setInpForm({ facilityId: row.facilityId ?? '', leadDoctorId: row.leadDoctorId ?? row.staffId ?? '', inpatientDiagnosis: row.inpatientDiagnosis ?? '', inpatientTreatment: row.inpatientTreatment ?? '' }); }} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-purple-700">Admisi Rawat Inap</button>}
+                              {pqTab === 'PAYMENT' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'COMPLETE_VISIT')} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-emerald-700">Tandai Selesai</button>}
+                              <button type="button" onClick={() => { setOpenRowMenuId(null); openFollowUpBooking(row.customerId, row.subAccountId, row.serviceId, row.staffId); }} className="block w-full px-3 py-1.5 hover:bg-slate-50">Booking-lanjutan</button>
+                              {pqTab !== 'DONE' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'CANCEL')} className="block w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600">Batalkan Booking</button>}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {pqItems.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400">Tidak ada pasien pada tahap antrean ini.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: WAITLIST */}
+      {tab === 'waitlist' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="overflow-x-auto rounded-2xl border bg-white lg:col-span-8" style={{ borderColor: 'var(--border-default)' }}>
+            <table className="w-full text-left text-sm">
+              <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
+                <tr><th className="px-4 py-3">Klien</th><th className="px-4 py-3">Servis</th><th className="px-4 py-3">Tanggal Diinginkan</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Aksi</th></tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
+                {waitlist.map((w) => (
+                  <tr key={w.id}>
+                    <td className="px-4 py-3 font-semibold">{w.customerName}</td>
+                    <td className="px-4 py-3 text-xs">{w.serviceName}</td>
+                    <td className="px-4 py-3 tabular-nums text-xs">{w.preferredDate}</td>
+                    <td className="px-4 py-3"><StatusPill status={w.status} /></td>
+                    <td className="px-4 py-3 text-right">
+                      {w.status === 'WAITING' && (
+                        <div className="inline-flex gap-1.5">
+                          <button type="button" onClick={async () => { if (liveConnected) { await api.post(`/waitlist/${w.id}/convert`, {}); await loadSubmodules(); if (onRefresh) await onRefresh(); } }} className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white">Jadwalkan</button>
+                          <button type="button" onClick={async () => { if (liveConnected) { await api.delete(`/waitlist/${w.id}`); await loadSubmodules(); } }} className="rounded-lg border p-1 text-rose-600 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5" /></button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <form onSubmit={async (e) => { e.preventDefault(); if (liveConnected) { await api.post('/waitlist', { locationId: locations[0]?.id, customerId: waitForm.customerId || customers[0]?.id, serviceId: waitForm.serviceId || services[0]?.id, preferredDate: waitForm.preferredDate, notes: waitForm.notes }); await loadSubmodules(); } }} className="space-y-3 rounded-2xl border bg-white p-5 lg:col-span-4" style={{ borderColor: 'var(--border-default)' }}>
+            <h2 className="font-bold text-sm">Tambah ke Daftar Tunggu</h2>
+            <select value={waitForm.customerId || customers[0]?.id} onChange={(e) => setWaitForm({ ...waitForm, customerId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}</select>
+            <select value={waitForm.serviceId || services[0]?.id} onChange={(e) => setWaitForm({ ...waitForm, serviceId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm">{services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+            <input type="date" value={waitForm.preferredDate} onChange={(e) => setWaitForm({ ...waitForm, preferredDate: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
+            <input placeholder="Catatan" value={waitForm.notes} onChange={(e) => setWaitForm({ ...waitForm, notes: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
+            <button type="submit" className="w-full rounded-xl bg-teal-700 py-2 text-xs font-semibold text-white">Simpan Waitlist</button>
+          </form>
+        </div>
+      )}
+
+      {/* TAB 4: SOAP REKAM MEDIS GLOBAL */}
+      {tab === 'soap' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="space-y-3 lg:col-span-7">
+            {soapNotes.map((n) => (
+              <div key={n.id} className="rounded-2xl border bg-white p-4 space-y-1.5" style={{ borderColor: 'var(--border-default)' }}>
+                <div className="flex justify-between text-xs text-slate-500"><span>Pasien: <strong>{n.patient_name}</strong> ({n.first_name} {n.last_name})</span><span className="tabular-nums font-mono">{n.diagnosis_code || 'SOAP'}</span></div>
+                <div className="font-bold text-sm text-teal-800">{n.diagnosis_label}</div>
+                <div className="grid grid-cols-1 gap-1 text-xs text-slate-600 sm:grid-cols-2">
+                  {n.subjective_text && <div><strong>S:</strong> {n.subjective_text}</div>}
+                  {n.objective_text && <div><strong>O:</strong> {n.objective_text}</div>}
+                  {n.assessment_text && <div><strong>A:</strong> {n.assessment_text}</div>}
+                  {n.plan_text && <div><strong>P:</strong> {n.plan_text}</div>}
+                </div>
+              </div>
+            ))}
+            {soapNotes.length === 0 && <div className="rounded-2xl border border-dashed bg-white p-10 text-center text-xs text-slate-400">Belum ada catatan klinis SOAP.</div>}
+          </div>
+          <form onSubmit={async (e) => { e.preventDefault(); if (liveConnected) { const c = customers.find((x) => x.id === (soapForm.customerId || customers[0]?.id)); await api.post('/clinical-notes', { ...soapForm, customerId: c?.id, subAccountId: soapForm.subAccountId || c?.subAccounts[0]?.id }); await loadSubmodules(); setSoapForm({ ...soapForm, diagnosisLabel: '', subjectiveText: '', objectiveText: '', assessmentText: '', planText: '' }); } }} className="space-y-3 rounded-2xl border bg-white p-5 lg:col-span-5" style={{ borderColor: 'var(--border-default)' }}>
+            <h2 className="font-bold text-sm">Tulis Catatan Klinis SOAP</h2>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <select value={soapForm.customerId || customers[0]?.id} onChange={(e) => { const cid = e.target.value; setSoapForm({ ...soapForm, customerId: cid, subAccountId: customers.find((x) => x.id === cid)?.subAccounts[0]?.id ?? '' }); }} className="rounded-xl border px-3 py-2">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}</select>
+              <select value={soapForm.subAccountId || customers.find((x) => x.id === (soapForm.customerId || customers[0]?.id))?.subAccounts[0]?.id || ''} onChange={(e) => setSoapForm({ ...soapForm, subAccountId: e.target.value })} className="rounded-xl border px-3 py-2">{(customers.find((x) => x.id === (soapForm.customerId || customers[0]?.id))?.subAccounts ?? []).map((sa) => <option key={sa.id} value={sa.id}>{sa.name}</option>)}</select>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-sm">
+              <input placeholder="Kode ICD" value={soapForm.diagnosisCode} onChange={(e) => setSoapForm({ ...soapForm, diagnosisCode: e.target.value })} className="rounded-xl border px-3 py-2 font-mono text-xs" />
+              <input required placeholder="Diagnosis Utama *" value={soapForm.diagnosisLabel} onChange={(e) => setSoapForm({ ...soapForm, diagnosisLabel: e.target.value })} className="col-span-2 rounded-xl border px-3 py-2" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600"><span>S (Subjective)</span><button type="button" onClick={() => voice.toggle('soap_s', (txt) => setSoapForm((p) => ({ ...p, subjectiveText: p.subjectiveText ? `${p.subjectiveText} ${txt}` : txt })))} className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${voice.listeningKey === 'soap_s' ? 'bg-rose-600 text-white' : 'border text-slate-700 hover:bg-slate-50'}`}>{voice.listeningKey === 'soap_s' ? <><MicOff className="h-3 w-3" /> Stop</> : <><Mic className="h-3 w-3" /> Dictate</>}</button></div>
+              <textarea rows={2} placeholder="S (Subjective)" value={soapForm.subjectiveText} onChange={(e) => setSoapForm({ ...soapForm, subjectiveText: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-xs" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600"><span>O (Objective)</span><button type="button" onClick={() => voice.toggle('soap_o', (txt) => setSoapForm((p) => ({ ...p, objectiveText: p.objectiveText ? `${p.objectiveText} ${txt}` : txt })))} className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${voice.listeningKey === 'soap_o' ? 'bg-rose-600 text-white' : 'border text-slate-700 hover:bg-slate-50'}`}>{voice.listeningKey === 'soap_o' ? <><MicOff className="h-3 w-3" /> Stop</> : <><Mic className="h-3 w-3" /> Dictate</>}</button></div>
+              <textarea rows={2} placeholder="O (Objective)" value={soapForm.objectiveText} onChange={(e) => setSoapForm({ ...soapForm, objectiveText: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-xs" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600"><span>A (Assessment)</span><button type="button" onClick={() => voice.toggle('soap_a', (txt) => setSoapForm((p) => ({ ...p, assessmentText: p.assessmentText ? `${p.assessmentText} ${txt}` : txt })))} className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${voice.listeningKey === 'soap_a' ? 'bg-rose-600 text-white' : 'border text-slate-700 hover:bg-slate-50'}`}>{voice.listeningKey === 'soap_a' ? <><MicOff className="h-3 w-3" /> Stop</> : <><Mic className="h-3 w-3" /> Dictate</>}</button></div>
+              <textarea rows={2} placeholder="A (Assessment)" value={soapForm.assessmentText} onChange={(e) => setSoapForm({ ...soapForm, assessmentText: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-xs" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600"><span>P (Plan)</span><button type="button" onClick={() => voice.toggle('soap_p', (txt) => setSoapForm((p) => ({ ...p, planText: p.planText ? `${p.planText} ${txt}` : txt })))} className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${voice.listeningKey === 'soap_p' ? 'bg-rose-600 text-white' : 'border text-slate-700 hover:bg-slate-50'}`}>{voice.listeningKey === 'soap_p' ? <><MicOff className="h-3 w-3" /> Stop</> : <><Mic className="h-3 w-3" /> Dictate</>}</button></div>
+              <textarea rows={2} placeholder="P (Plan)" value={soapForm.planText} onChange={(e) => setSoapForm({ ...soapForm, planText: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-xs" />
+            </div>
+            {voice.listeningKey?.startsWith('soap_') && <div className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] text-rose-700">Merekam suara (id-ID)... {voice.interimText}</div>}
+            {voice.dictationError && <div className="rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] text-amber-800">{voice.dictationError}</div>}
+            <button type="submit" className="w-full rounded-xl bg-teal-700 py-2 text-xs font-semibold text-white">Simpan Catatan SOAP</button>
+          </form>
+        </div>
+      )}
+      </>
+      )}
+
+      {/* MODAL BUAT / EDIT BOOKING (+ Alasan Kunjungan, Walk-in/Emergency, Perulangan/Repeat) */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form onSubmit={handleCreateSubmit} className="w-full max-w-lg space-y-4 rounded-2xl border bg-white p-6">
+            <div className="flex items-center justify-between"><h2 className="text-lg font-bold">{editingAppt ? 'Reschedule / Edit Booking' : 'Buat Booking Baru'}</h2><button type="button" onClick={() => setModalOpen(false)}><X className="h-4 w-4" /></button></div>
+            {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-700">{formError}</div>}
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <select disabled={Boolean(editingAppt)} value={customerId} onChange={(e) => { setCustomerId(e.target.value); setSubAccountId(customers.find((x) => x.id === e.target.value)?.subAccounts[0]?.id ?? ''); }} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}</select>
+              <select disabled={Boolean(editingAppt)} value={subAccountId} onChange={(e) => setSubAccountId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100"><option value="">-- Pasien --</option>{selectedCustomer?.subAccounts.map((sa) => <option key={sa.id} value={sa.id}>{sa.name}</option>)}</select>
+              <select disabled={Boolean(editingAppt)} value={serviceId} onChange={(e) => setServiceId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100">{services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+              <select value={staffId} onChange={(e) => setStaffId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">{staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}</select>
+              <select value={facilityId} onChange={(e) => setFacilityId(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm"><option value="">-- Fasilitas / Ruangan / Kandang (Opsional) --</option>{facilities.map((f) => <option key={f.id} value={f.id}>{f.name} (Kap. {f.capacity})</option>)}</select>
+              <input type="datetime-local" required value={startLocal} onChange={(e) => setStartLocal(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm" />
+              {!editingAppt && (
+                <>
+                  <input placeholder="Alasan kunjungan (mis. Vaksinasi Tahunan / Kontrol)" value={visitReason} onChange={(e) => setVisitReason(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2" />
+                  <div className="col-span-2 flex flex-wrap items-center gap-4">
+                    <label className="inline-flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={isWalkInFlag} onChange={(e) => setIsWalkInFlag(e.target.checked)} /> Langsung datang (Walk-in)</label>
+                    <label className="inline-flex items-center gap-1.5 font-semibold text-rose-700"><input type="checkbox" checked={isEmergencyFlag} onChange={(e) => setIsEmergencyFlag(e.target.checked)} /> Kasus Darurat</label>
+                  </div>
+                  <div className="col-span-2 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5">
+                    <div>
+                      <label className="font-semibold flex items-center gap-1"><Repeat className="h-3 w-3" /> Perulangan</label>
+                      <select value={repeatPeriod} onChange={(e) => setRepeatPeriod(e.target.value as typeof repeatPeriod)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
+                        <option value="NONE">Tidak Berulang</option><option value="DAILY">Harian</option><option value="WEEKLY">Mingguan</option><option value="MONTHLY">Bulanan</option>
+                      </select>
+                    </div>
+                    {repeatPeriod !== 'NONE' && (
+                      <div>
+                        <label className="font-semibold">Jumlah Kunjungan</label>
+                        <input type="number" min={2} max={12} value={repeatOccurrences} onChange={(e) => setRepeatOccurrences(Number(e.target.value))} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+              <input placeholder="Catatan Booking" value={notes} onChange={(e) => setNotes(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm" />
+            </div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setModalOpen(false)} className="rounded-xl border px-4 py-2 text-xs">Batal</button><button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white">Simpan Booking</button></div>
+          </form>
+        </div>
+      )}
+
+      {/* INPATIENT ADMISSION MODAL */}
+      {inpatientModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form onSubmit={async (e) => { e.preventDefault(); await handleQueueTransition(inpatientModal.id, inpatientModal.queueStage === 'INPATIENT' ? 'UPDATE_INPATIENT' : 'ADMIT_INPATIENT', { facilityId: inpForm.facilityId || null, leadDoctorId: inpForm.leadDoctorId || null, inpatientDiagnosis: inpForm.inpatientDiagnosis || null, inpatientTreatment: inpForm.inpatientTreatment || null }); setInpatientModal(null); }} className="w-full max-w-md space-y-3 rounded-2xl border bg-white p-6">
+            <div className="flex items-center justify-between"><h2 className="text-base font-bold">{inpatientModal.queueStage === 'INPATIENT' ? 'Edit Kasus Rawat Inap' : 'Admisi ke Rawat Inap'}</h2><button type="button" onClick={() => setInpatientModal(null)}><X className="h-4 w-4" /></button></div>
+            <div className="rounded-xl bg-purple-50 p-2.5 text-xs font-medium text-purple-900">{inpatientModal.customerName} {inpatientModal.patientName ? `• ${inpatientModal.patientName}` : ''}</div>
+            <select value={inpForm.facilityId} onChange={(e) => setInpForm({ ...inpForm, facilityId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm"><option value="">-- Pilih Fasilitas / Kandang Admisi --</option>{facilities.map((f) => <option key={f.id} value={f.id}>{f.name} (Kap. {f.capacity})</option>)}</select>
+            <select value={inpForm.leadDoctorId} onChange={(e) => setInpForm({ ...inpForm, leadDoctorId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm"><option value="">-- Dokter Utama --</option>{staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}</select>
+            <textarea rows={2} placeholder="Diagnosis Rawat Inap" value={inpForm.inpatientDiagnosis} onChange={(e) => setInpForm({ ...inpForm, inpatientDiagnosis: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
+            <textarea rows={2} placeholder="Rencana / Tindakan Perawatan" value={inpForm.inpatientTreatment} onChange={(e) => setInpForm({ ...inpForm, inpatientTreatment: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setInpatientModal(null)} className="rounded-xl border px-4 py-2 text-xs">Batal</button><button type="submit" className="rounded-xl bg-purple-700 px-4 py-2 text-xs font-semibold text-white">Simpan Rawat Inap</button></div>
+          </form>
+        </div>
+      )}
+
+      {/* FULL 2-COLUMN DEDICATED PAGE KRELOSES BOOKING OVERVIEW WORKSPACE */}
+      {overviewData && (
+        <div className="w-full rounded-2xl border bg-white p-6 space-y-4" style={{ borderColor: 'var(--border-default)' }}>
+          <div className="space-y-4">
+            {/* TOP BAR */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+              <div className="flex items-start gap-3">
+                <button type="button" onClick={closeBookingOverview} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"><ArrowLeft className="h-3.5 w-3.5" /> Kembali</button>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold">{overviewData.booking.patientName ? `${overviewData.booking.patientName} — ` : ''}{overviewData.booking.customerName}</h2>
+                    <StatusPill status={overviewData.booking.queueStage} />
+                    {overviewData.booking.isNoSaleRequired && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">Tidak Dikenakan Biaya</span>}
+                    {overviewData.booking.isPendingDoctorDecision && <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-700">Menunggu Keputusan Rawat Inap</span>}
+                  </div>
+                  <p className="text-xs text-slate-500">{overviewData.booking.locationName} • {new Date(overviewData.booking.startAt).toLocaleString('id-ID')} • Dokter Utama: {overviewData.booking.leadDoctorName}{overviewData.booking.visitReason ? ` • Alasan: ${overviewData.booking.visitReason}` : ''} • URL: <span className="font-mono text-teal-700">#/Calendar/bookingOverview/{overviewData.booking.id}</span></p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <button type="button" onClick={() => setDepositModalOpen(true)} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-50"><Wallet className="h-3.5 w-3.5" /> Deposit</button>
+                <button type="button" onClick={() => void handleQueueTransition(overviewData.booking.id, 'ASSIGN_TO_ME')} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold hover:bg-slate-50"><UserCheck className="h-3.5 w-3.5" /> Tugaskan Saya</button>
+                <button type="button" onClick={async () => { await api.put(`/appointments/${overviewData.booking.id}/overview`, { isNoSaleRequired: !overviewData.booking.isNoSaleRequired }); await openBookingOverview(overviewData.booking.id); await loadPatientQueue(); }} className="rounded-xl border px-3 py-1.5 font-semibold hover:bg-slate-50">{overviewData.booking.isNoSaleRequired ? 'Aktifkan Biaya' : 'Bebas Biaya'}</button>
+                <button type="button" onClick={() => void handleQueueTransition(overviewData.booking.id, 'CONVERT_INPATIENT_CASE')} className="rounded-xl border border-purple-300 px-3 py-1.5 font-semibold text-purple-700 hover:bg-purple-50">Kasus Inap</button>
+                <button type="button" onClick={() => openFollowUpBooking(overviewData.booking.customerId, overviewData.booking.subAccountId, overviewData.services[0]?.serviceId, overviewData.booking.staffId)} className="rounded-xl border px-3 py-1.5 font-semibold hover:bg-slate-50">Booking-lanjutan</button>
+                <button type="button" onClick={() => void handleQueueTransition(overviewData.booking.id, 'COMPLETE_CONSULT')} className="rounded-xl bg-indigo-700 px-3 py-1.5 font-semibold text-white">Selesai Konsultasi</button>
+                {!overviewData.booking.isNoSaleRequired && !overviewData.booking.linkedInvoiceId && (
+                  <button type="button" onClick={() => void handleCreateInvoiceFromBooking(overviewData.booking.id, overviewData.booking.locationId, overviewData.booking.customerId, overviewData.booking.subAccountId)} className="rounded-xl bg-amber-600 px-3 py-1.5 font-semibold text-white">Buat Invoice POS</button>
+                )}
+              </div>
+            </div>
+
+            {overviewData.booking.overdueInvoicesCount > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 flex flex-wrap justify-between gap-2">
+                <span>Peringatan Tagihan Belum Dibayar ({overviewData.booking.overdueInvoicesCount} invoice): {overviewData.clientContext.overdueInvoices.map((iv) => `${iv.invoice_no} (Rp ${Number(iv.balance_due).toLocaleString('id-ID')})`).join(', ')}</span>
+              </div>
+            )}
+
+            {/* 6 SUB-TABS + FINANCIAL SUMMARY */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex flex-wrap rounded-xl border p-1 text-xs font-semibold">
+                {([
+                  ['overview', 'Gambaran'],
+                  ['letters', `Surat (${overviewData.letters.length})`],
+                  ['history', `Histori (${overviewData.history.length})`],
+                  ['notifications', `Notifikasi (${overviewData.notifications.length})`],
+                  ['oldCart', `Keranjang Lama (${overviewData.historicalCart.length})`],
+                  ['pastBookings', `Booking Sebelumnya (${overviewData.pastBookings.length})`],
+                ] as const).map(([k, lbl]) => (
+                  <button key={k} type="button" onClick={() => goOvTab(k)} className="rounded-lg px-3 py-1.5" style={ovTab === k ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : undefined}>{lbl}</button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-3 text-xs tabular-nums">
+                <span>Total: <strong className="text-teal-700">Rp {overviewData.summary.grandTotal.toLocaleString('id-ID')}</strong></span>
+                <span>Deposit: <strong className="text-emerald-700">Rp {overviewData.summary.customerDeposit.toLocaleString('id-ID')}</strong></span>
+                <span>Saldo: <strong>Rp {overviewData.summary.estimatedBalance.toLocaleString('id-ID')}</strong></span>
+              </div>
+            </div>
+
+            {/* 2-COLUMN LAYOUT (Kiri = Alur Klinis & Transaksi | Kanan = Konteks Klien & Sub-Akun) */}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <div className="space-y-4 lg:col-span-8">
+                {ovTab === 'overview' && (
+                  <>
+                    {/* Servis + Diagnosis */}
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div className="rounded-xl border p-4 space-y-2.5">
+                        <h3 className="font-bold text-xs uppercase text-slate-500">Servis dalam Booking</h3>
+                        <div className="space-y-1.5 text-xs">
+                          {overviewData.services.map((sv) => (
+                            <div key={sv.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5">
+                              <span><strong>{sv.serviceName}</strong> ({sv.durationMinutes}m)</span>
+                              <div className="flex items-center gap-2"><span className="tabular-nums font-semibold">Rp {sv.unitPrice.toLocaleString('id-ID')}</span><button type="button" onClick={async () => { await api.delete(`/appointments/${overviewData.booking.id}/services/${sv.id}`); await openBookingOverview(overviewData.booking.id); }} className="text-rose-600">&times;</button></div>
+                            </div>
+                          ))}
+                        </div>
+                        <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/appointments/${overviewData.booking.id}/services`, { serviceId: addSvcForm.serviceId || services[0]?.id, staffId: addSvcForm.staffId || null }); await openBookingOverview(overviewData.booking.id); }} className="flex gap-1.5 text-xs">
+                          <select value={addSvcForm.serviceId || services[0]?.id} onChange={(e) => setAddSvcForm({ ...addSvcForm, serviceId: e.target.value })} className="flex-1 rounded-lg border px-2 py-1">{services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                          <button type="submit" className="rounded-lg bg-teal-700 px-2.5 py-1 font-semibold text-white">+ Servis</button>
+                        </form>
+                      </div>
+
+                      <div className="rounded-xl border p-4 space-y-2.5 text-xs">
+                        <h3 className="font-bold text-xs uppercase text-slate-500 flex items-center gap-1"><Stethoscope className="h-3.5 w-3.5 text-teal-700" /> Diagnosis &amp; Alasan Kunjungan</h3>
+                        <div className="flex gap-1.5">
+                          <input placeholder="Diagnosis kunjungan..." value={diagnosisInput} onChange={(e) => setDiagnosisInput(e.target.value)} className="flex-1 rounded-lg border px-2.5 py-1.5" />
+                          <button type="button" onClick={async () => { await api.put(`/appointments/${overviewData.booking.id}/overview`, { diagnosisText: diagnosisInput }); await openBookingOverview(overviewData.booking.id); }} className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white">Simpan</button>
+                        </div>
+                        <div className="text-slate-500">Alasan: {overviewData.booking.visitReason || '-'}</div>
+                        <div className="text-slate-500">Catatan: {overviewData.booking.notes || '-'}</div>
+                      </div>
+                    </div>
+
+                    {/* STATISTIK 11-METRIK VITAL COMPARISON TABLE */}
+                    <div className="rounded-xl border p-4 space-y-3">
+                      <h3 className="flex items-center gap-1.5 font-bold text-sm"><Activity className="h-4 w-4 text-teal-700" /> Statistik Tanda Vital (11 Metrik: Terbaru vs Sebelumnya)</h3>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b bg-slate-50 text-slate-500"><tr><th className="px-2 py-1.5">Perhitungan</th><th className="px-2 py-1.5">Terbaru</th><th className="px-2 py-1.5">Sebelumnya</th><th className="px-2 py-1.5">Perubahan</th></tr></thead>
+                          <tbody className="divide-y">
+                            {overviewData.vitalComparison.map((vc) => (
+                              <tr key={vc.key}>
+                                <td className="px-2 py-1 font-medium">{vc.title}</td>
+                                <td className="px-2 py-1 font-bold tabular-nums text-teal-800">{vc.latest !== null ? `${vc.latest} ${vc.unit}` : '-'}</td>
+                                <td className="px-2 py-1 tabular-nums text-slate-500">{vc.previous !== null ? `${vc.previous} ${vc.unit}` : '-'}</td>
+                                <td className={`px-2 py-1 tabular-nums font-semibold ${vc.change && vc.change > 0 ? 'text-amber-700' : vc.change && vc.change < 0 ? 'text-sky-700' : 'text-slate-400'}`}>{vc.change !== null ? `${vc.change > 0 ? '+' : ''}${vc.change}` : '-'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/appointments/${overviewData.booking.id}/vitals`, { temperatureC: Number(vitalForm.temperatureC) || null, weightKg: Number(vitalForm.weightKg) || null, behavior: vitalForm.behavior || null, bcsScore: Number(vitalForm.bcsScore) || null, bloodGlucose: Number(vitalForm.bloodGlucose) || null, mapBp: Number(vitalForm.mapBp) || null, crtSec: Number(vitalForm.crtSec) || null, heartRateBpm: Number(vitalForm.heartRateBpm) || null, mucousMembrane: vitalForm.mucousMembrane || null, spo2Percent: Number(vitalForm.spo2Percent) || null, respiratoryRateBpm: Number(vitalForm.respiratoryRateBpm) || null }); await openBookingOverview(overviewData.booking.id); }} className="grid grid-cols-4 gap-2 border-t pt-2.5 text-[11px]">
+                        <label>Suhu °C<input value={vitalForm.temperatureC} onChange={(e) => setVitalForm({ ...vitalForm, temperatureC: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>Berat kg<input value={vitalForm.weightKg} onChange={(e) => setVitalForm({ ...vitalForm, weightKg: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>HR bpm<input value={vitalForm.heartRateBpm} onChange={(e) => setVitalForm({ ...vitalForm, heartRateBpm: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>RR bpm<input value={vitalForm.respiratoryRateBpm} onChange={(e) => setVitalForm({ ...vitalForm, respiratoryRateBpm: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>BCS (1-9)<input value={vitalForm.bcsScore} onChange={(e) => setVitalForm({ ...vitalForm, bcsScore: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>Gula Darah<input value={vitalForm.bloodGlucose} onChange={(e) => setVitalForm({ ...vitalForm, bloodGlucose: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>MAP mmHg<input value={vitalForm.mapBp} onChange={(e) => setVitalForm({ ...vitalForm, mapBp: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>CRT dtk<input value={vitalForm.crtSec} onChange={(e) => setVitalForm({ ...vitalForm, crtSec: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>MM<input value={vitalForm.mucousMembrane} onChange={(e) => setVitalForm({ ...vitalForm, mucousMembrane: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>SpO2 %<input value={vitalForm.spo2Percent} onChange={(e) => setVitalForm({ ...vitalForm, spo2Percent: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <label>Perilaku<input value={vitalForm.behavior} onChange={(e) => setVitalForm({ ...vitalForm, behavior: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
+                        <div className="flex items-end"><button type="submit" className="w-full rounded-lg bg-teal-700 py-1.5 font-semibold text-white">Catat Vital</button></div>
+                      </form>
+                    </div>
+
+                    {/* KERANJANG PASIEN + CETAK LABEL RESEP */}
+                    <div className="rounded-xl border p-4 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h3 className="flex items-center gap-1.5 font-bold text-sm"><ShoppingBag className="h-4 w-4 text-teal-700" /> Keranjang Pasien</h3>
+                        {overviewData.cartItems.some((ci) => ci.isPrescribed) && (
+                          <button type="button" onClick={() => setRxLabelModalOpen(true)} className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"><Printer className="h-3 w-3" /> Cetak Label Resep</button>
+                        )}
+                      </div>
+                      <div className="space-y-1 text-xs">
+                        {overviewData.cartItems.map((ci) => (
+                          <div key={ci.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5">
+                            <div><span className="font-semibold">{ci.description}</span> &times;{ci.quantity}{ci.isPrescribed && <span className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">{ci.isDispensed ? 'Diserahkan' : 'Resep (Apotek)'}</span>}{ci.stockQtyAtLocation !== null && <span className="ml-1.5 text-[10px] text-slate-500">Stok: {ci.stockQtyAtLocation}</span>}</div>
+                            <div className="flex items-center gap-2"><span className="tabular-nums font-semibold">Rp {ci.lineTotal.toLocaleString('id-ID')}</span><button type="button" onClick={async () => { await api.delete(`/appointments/${overviewData.booking.id}/cart-items/${ci.id}`); await openBookingOverview(overviewData.booking.id); }} className="text-rose-600">&times;</button></div>
+                          </div>
+                        ))}
+                      </div>
+                      <form onSubmit={async (e) => { e.preventDefault(); const refId = addCartForm.itemRefId || (addCartForm.itemKind === 'PRODUCT' ? products[0]?.id : services[0]?.id) || ''; if (!refId) return; await api.post(`/appointments/${overviewData.booking.id}/cart-items`, { itemKind: addCartForm.itemKind, itemRefId: refId, quantity: addCartForm.quantity, isPrescribed: addCartForm.itemKind === 'PRODUCT' ? addCartForm.isPrescribed : false }); await openBookingOverview(overviewData.booking.id); }} className="space-y-1.5 text-xs">
+                        <div className="grid grid-cols-12 gap-1.5">
+                          <select value={addCartForm.itemKind} onChange={(e) => { const k = e.target.value as 'PRODUCT' | 'SERVICE'; setAddCartForm({ ...addCartForm, itemKind: k, itemRefId: k === 'PRODUCT' ? (products[0]?.id ?? '') : (services[0]?.id ?? '') }); }} className="col-span-3 rounded-lg border px-2 py-1"><option value="PRODUCT">Produk</option><option value="SERVICE">Servis</option></select>
+                          <select value={addCartForm.itemRefId} onChange={(e) => setAddCartForm({ ...addCartForm, itemRefId: e.target.value })} className="col-span-5 rounded-lg border px-2 py-1">{addCartForm.itemKind === 'PRODUCT' ? products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>) : services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                          <input type="number" min={1} value={addCartForm.quantity} onChange={(e) => setAddCartForm({ ...addCartForm, quantity: Number(e.target.value) })} className="col-span-2 rounded-lg border px-2 py-1" />
+                          <button type="submit" className="col-span-2 rounded-lg bg-teal-700 py-1 font-semibold text-white">+ Item</button>
+                        </div>
+                        {addCartForm.itemKind === 'PRODUCT' && <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={addCartForm.isPrescribed} onChange={(e) => setAddCartForm({ ...addCartForm, isPrescribed: e.target.checked })} /> Item Resep Obat (auto-route ke Apotek)</label>}
+                      </form>
+                    </div>
+
+                    {/* CATATAN KLINIS & DIAGRAM ANATOMI INTERAKTIF */}
+                    <div className="rounded-xl border p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-bold text-sm">Catatan Klinis &amp; Diagram Anatomi</h3>
+                        <div className="inline-flex rounded-lg border p-0.5">
+                          <button type="button" onClick={() => setOvNoteScope('BOOKING')} className={`rounded px-2 py-0.5 ${ovNoteScope === 'BOOKING' ? 'bg-teal-700 text-white' : ''}`}>Booking Ini</button>
+                          <button type="button" onClick={() => setOvNoteScope('ALL')} className={`rounded px-2 py-0.5 ${ovNoteScope === 'ALL' ? 'bg-teal-700 text-white' : ''}`}>Semua Booking</button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <form onSubmit={async (e) => { e.preventDefault(); if (!overviewData.booking.subAccountId) return; await api.post('/clinical-notes', { customerId: overviewData.booking.customerId, subAccountId: overviewData.booking.subAccountId, appointmentId: overviewData.booking.id, noteCategory: ovNoteForm.noteCategory, diagnosisCode: ovNoteForm.diagnosisCode || null, diagnosisLabel: ovNoteForm.diagnosisLabel, subjectiveText: ovNoteForm.subjectiveText, objectiveText: ovNoteForm.objectiveText, assessmentText: ovNoteForm.assessmentText, planText: ovNoteForm.planText, anatomicalAnnotations: diagramPins }); setOvNoteForm({ noteCategory: 'Rajal', diagnosisCode: '', diagnosisLabel: '', subjectiveText: '', objectiveText: '', assessmentText: '', planText: '' }); setDiagramPins([]); await openBookingOverview(overviewData.booking.id); }} className="space-y-2">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <select value={ovNoteForm.noteCategory} onChange={(e) => setOvNoteForm({ ...ovNoteForm, noteCategory: e.target.value })} className="rounded-lg border px-2 py-1"><option value="Rajal">Rajal</option><option value="Observasi">Observasi</option><option value="Operasi">Operasi</option><option value="Opname">Opname</option><option value="Grooming">Grooming</option></select>
+                            <input required placeholder="Judul / Diagnosis *" value={ovNoteForm.diagnosisLabel} onChange={(e) => setOvNoteForm({ ...ovNoteForm, diagnosisLabel: e.target.value })} className="rounded-lg border px-2 py-1" />
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                            <span>S / O (Keluhan &amp; Pemeriksaan)</span>
+                            <button type="button" onClick={() => voice.toggle('ov_so', (txt) => setOvNoteForm((p) => ({ ...p, subjectiveText: p.subjectiveText ? `${p.subjectiveText} ${txt}` : txt })))} className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${voice.listeningKey === 'ov_so' ? 'bg-rose-600 text-white' : 'border text-slate-700 hover:bg-slate-50'}`}>
+                              {voice.listeningKey === 'ov_so' ? <><MicOff className="h-3 w-3" /> Stop</> : <><Mic className="h-3 w-3" /> Dictate</>}
+                            </button>
+                          </div>
+                          <textarea rows={2} placeholder="S / O (Keluhan & Pemeriksaan Fisik)" value={ovNoteForm.subjectiveText} onChange={(e) => setOvNoteForm({ ...ovNoteForm, subjectiveText: e.target.value })} className="w-full rounded-lg border px-2 py-1" />
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                            <span>A / P (Assessment &amp; Terapi)</span>
+                            <button type="button" onClick={() => voice.toggle('ov_ap', (txt) => setOvNoteForm((p) => ({ ...p, planText: p.planText ? `${p.planText} ${txt}` : txt })))} className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${voice.listeningKey === 'ov_ap' ? 'bg-rose-600 text-white' : 'border text-slate-700 hover:bg-slate-50'}`}>
+                              {voice.listeningKey === 'ov_ap' ? <><MicOff className="h-3 w-3" /> Stop</> : <><Mic className="h-3 w-3" /> Dictate</>}
+                            </button>
+                          </div>
+                          <textarea rows={2} placeholder="A / P (Assessment & Terapi)" value={ovNoteForm.planText} onChange={(e) => setOvNoteForm({ ...ovNoteForm, planText: e.target.value })} className="w-full rounded-lg border px-2 py-1" />
+                          {voice.listeningKey?.startsWith('ov_') && <div className="rounded bg-rose-50 px-2 py-1 text-[11px] text-rose-700">Merekam suara (id-ID)... {voice.interimText}</div>}
+                          {voice.dictationError && <div className="rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800">{voice.dictationError}</div>}
+                          <button type="submit" className="w-full rounded-lg bg-teal-700 py-1.5 font-semibold text-white">Simpan Catatan &amp; Pin Anatomi</button>
+                        </form>
+                        <div className="space-y-1.5 rounded-lg border bg-slate-50 p-2.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <select value={activeDiagram} onChange={(e) => setActiveDiagram(e.target.value as DiagramPin['diagram'])} className="rounded border bg-white px-2 py-1 text-[11px] font-semibold"><option value="CAT_DORSAL">Diagram Kucing (Dorsal)</option><option value="DOG_DORSAL">Diagram Anjing (Dorsal)</option><option value="DENTAL_CANINE">Dental Chart</option></select>
+                            <input placeholder="Label pin..." value={pinLabel} onChange={(e) => setPinLabel(e.target.value)} className="flex-1 rounded border bg-white px-2 py-1 text-[11px]" />
+                          </div>
+                          <div onClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); const x = Math.round(((e.clientX - rect.left) / rect.width) * 100); const y = Math.round(((e.clientY - rect.top) / rect.height) * 100); setDiagramPins((p) => [...p, { diagram: activeDiagram, x, y, label: pinLabel || `Pin ${p.length + 1}` }]); }} className="relative h-28 cursor-crosshair rounded-lg border bg-white flex items-center justify-center text-slate-400">
+                            <span className="text-[11px] select-none">Klik area [{activeDiagram}] untuk menandai lokasi klinis ({diagramPins.length} pin)</span>
+                            {diagramPins.filter((p) => p.diagram === activeDiagram).map((p, idx) => (
+                              <span key={idx} style={{ left: `${p.x}%`, top: `${p.y}%` }} title={p.label} className="absolute -translate-x-1/2 -translate-y-1/2 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-[10px] font-bold text-white shadow">{idx + 1}</span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                        {overviewData.clinicalNotes.filter((cn) => ovNoteScope === 'ALL' || cn.appointmentId === overviewData.booking.id).map((cn) => (
+                          <div key={cn.id} className="rounded-lg bg-slate-50 p-2">
+                            <div className="flex justify-between text-[11px] text-slate-500"><span><strong>[{cn.noteCategory}]</strong> {cn.diagnosisLabel} • {cn.staffName}</span><span>{new Date(cn.createdAt).toLocaleDateString('id-ID')}</span></div>
+                            {(cn.subjectiveText || cn.planText) && <div className="text-slate-700 mt-0.5">{cn.subjectiveText} {cn.planText ? `| Plan: ${cn.planText}` : ''}</div>}
+                            {cn.anatomicalAnnotations.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{cn.anatomicalAnnotations.map((a, i) => <span key={i} className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800">{a.diagram}: {a.label} ({a.x}%,{a.y}%)</span>)}</div>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* RESEPSIONIS & PENGINGAT PRODUK */}
+                    <form onSubmit={async (e) => { e.preventDefault(); await api.put(`/appointments/${overviewData.booking.id}/overview`, frontDeskForm); await openBookingOverview(overviewData.booking.id); }} className="rounded-xl border p-4 space-y-2 text-xs">
+                      <h3 className="font-bold text-sm">Resepsionis &amp; Tindak Lanjut</h3>
+                      <textarea rows={2} placeholder="Pesan untuk resepsionis..." value={frontDeskForm.frontDeskInstructions} onChange={(e) => setFrontDeskForm({ ...frontDeskForm, frontDeskInstructions: e.target.value })} className="w-full rounded-lg border px-3 py-1.5" />
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="font-semibold">Tindak Lanjut:</label>
+                        <input type="date" value={frontDeskForm.followUpDate} onChange={(e) => setFrontDeskForm({ ...frontDeskForm, followUpDate: e.target.value })} className="rounded-lg border px-2.5 py-1" />
+                        <button type="submit" className="ml-auto rounded-lg bg-teal-700 px-4 py-1.5 font-semibold text-white">Simpan Instruksi</button>
+                      </div>
+                      {overviewData.productReminders.length > 0 && (
+                        <div className="pt-2 border-t text-amber-800">Pengingat Produk: {overviewData.productReminders.map((pr) => `${pr.name} (+${pr.reminder_days ?? 30} hr)`).join(', ')}</div>
+                      )}
+                    </form>
+                  </>
+                )}
+
+                {ovTab === 'letters' && (
+                  <div className="space-y-4 text-xs">
+                    <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/appointments/${overviewData.booking.id}/letters`, letterForm); await openBookingOverview(overviewData.booking.id); }} className="rounded-xl border p-4 space-y-2.5">
+                      <h3 className="font-bold text-sm flex items-center gap-1.5"><FileCheck2 className="h-4 w-4 text-teal-700" /> Buat Surat / Formulir Persetujuan (Consent)</h3>
+                      <div className="grid grid-cols-3 gap-2">
+                        <select value={letterForm.letterType} onChange={(e) => setLetterForm({ ...letterForm, letterType: e.target.value as typeof letterForm.letterType })} className="rounded-lg border px-2.5 py-1.5"><option value="CONSENT">Surat Persetujuan (Consent)</option><option value="REFERRAL">Surat Rujukan</option><option value="CERTIFICATE">Surat Keterangan Sehat</option><option value="OTHER">Lainnya</option></select>
+                        <input required value={letterForm.title} onChange={(e) => setLetterForm({ ...letterForm, title: e.target.value })} className="col-span-2 rounded-lg border px-2.5 py-1.5" />
+                      </div>
+                      <textarea required rows={3} value={letterForm.body} onChange={(e) => setLetterForm({ ...letterForm, body: e.target.value })} className="w-full rounded-lg border px-3 py-2" />
+                      <button type="submit" className="rounded-lg bg-teal-700 px-4 py-1.5 font-semibold text-white">Simpan Surat</button>
+                    </form>
+                    {overviewData.letters.map((lt) => (
+                      <div key={lt.id} className="rounded-xl border p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between"><span className="font-bold text-sm">{lt.title}</span><span className={`rounded-full px-2 py-0.5 font-semibold ${lt.is_signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>{lt.is_signed ? `Ditandatangani: ${lt.signed_by_name}` : 'Belum Ditandatangani'}</span></div>
+                        <p className="text-slate-700">{lt.body}</p>
+                        {!lt.is_signed && <button type="button" onClick={async () => { await api.post(`/appointments/${overviewData.booking.id}/letters/${lt.id}/sign`, { signedByName: overviewData.clientContext.customerName }); await openBookingOverview(overviewData.booking.id); }} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">Tandatangani Sekarang</button>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {ovTab === 'history' && (
+                  <div className="overflow-x-auto rounded-xl border">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b bg-slate-50 uppercase text-slate-500"><tr><th className="px-3 py-2">Tanggal</th><th className="px-3 py-2">Staf</th><th className="px-3 py-2">Aktivitas</th><th className="px-3 py-2">Detail</th></tr></thead>
+                      <tbody className="divide-y">
+                        {overviewData.history.map((h) => <tr key={h.id}><td className="px-3 py-2 text-slate-500">{new Date(h.createdAt).toLocaleString('id-ID')}</td><td className="px-3 py-2 font-medium">{h.actorName}</td><td className="px-3 py-2"><History className="inline h-3 w-3 mr-1" />{h.action}</td><td className="px-3 py-2 font-mono text-[10px]">{JSON.stringify(h.afterState)}</td></tr>)}
+                        {overviewData.history.length === 0 && <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-400">Belum ada catatan histori aktivitas.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {ovTab === 'notifications' && (
+                  <div className="space-y-2 text-xs">
+                    {overviewData.notifications.map((nf) => (
+                      <div key={nf.id} className="rounded-xl border p-3 flex justify-between gap-3">
+                        <div><div className="font-bold flex items-center gap-1"><Bell className="h-3.5 w-3.5 text-teal-700" /> {nf.channel} • {nf.subject || 'Notifikasi'}</div><div className="text-slate-600 mt-0.5">{nf.body}</div></div>
+                        <span className="text-[11px] text-slate-400 shrink-0">{new Date(nf.sent_at).toLocaleString('id-ID')}</span>
+                      </div>
+                    ))}
+                    {overviewData.notifications.length === 0 && <div className="rounded-xl border p-6 text-center text-slate-400">Belum ada log notifikasi untuk klien ini.</div>}
+                  </div>
+                )}
+
+                {ovTab === 'oldCart' && (
+                  <div className="rounded-xl border overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b bg-slate-50 uppercase text-slate-500"><tr><th className="px-3 py-2">Tanggal</th><th className="px-3 py-2">Pasien</th><th className="px-3 py-2">Item</th><th className="px-3 py-2 text-right">Harga</th><th className="px-3 py-2 text-right">Aksi</th></tr></thead>
+                      <tbody className="divide-y">
+                        {overviewData.historicalCart.map((hc) => (
+                          <tr key={hc.id}><td className="px-3 py-2 tabular-nums">{hc.date}</td><td className="px-3 py-2">{hc.patientName || '-'}</td><td className="px-3 py-2 font-semibold">{hc.description} &times;{hc.quantity}</td><td className="px-3 py-2 text-right tabular-nums">Rp {hc.unitPrice.toLocaleString('id-ID')}</td><td className="px-3 py-2 text-right"><button type="button" onClick={async () => { const refId = hc.itemKind === 'PRODUCT' ? hc.productId : hc.serviceId; if (!refId) return; await api.post(`/appointments/${overviewData.booking.id}/cart-items`, { itemKind: hc.itemKind, itemRefId: refId, quantity: hc.quantity, isPrescribed: hc.isPrescribed }); await openBookingOverview(overviewData.booking.id); setOvTab('overview'); }} className="rounded bg-teal-700 px-2 py-1 font-semibold text-white">+ Tambahkan</button></td></tr>
+                        ))}
+                        {overviewData.historicalCart.length === 0 && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">Belum ada item keranjang lama.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {ovTab === 'pastBookings' && (
+                  <div className="space-y-2 text-xs">
+                    {overviewData.pastBookings.map((pb) => (
+                      <div key={pb.id} className="rounded-xl border p-3 flex items-center justify-between">
+                        <div><div className="font-bold">{pb.serviceName} ({pb.patientName || '-'})</div><div className="text-slate-500">{new Date(pb.startAt).toLocaleString('id-ID')}</div></div>
+                        <StatusPill status={pb.queueStage} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* RIGHT COLUMN: PERMANENT KLIEN, INFO HEWAN, SUB AKUN SWITCHER & PAST BOOKINGS */}
+              <div className="space-y-4 lg:col-span-4">
+                <div className="rounded-xl border bg-slate-50/70 p-4 space-y-2 text-xs">
+                  <div className="font-bold text-sm text-teal-800">{overviewData.clientContext.customerName}</div>
+                  <div className="text-slate-600">Tel: {overviewData.clientContext.phone} • {overviewData.clientContext.email}</div>
+                  {overviewData.clientContext.activePet && (
+                    <div className="mt-2 rounded-lg bg-white p-3 border space-y-1">
+                      <div className="font-bold text-slate-900">{overviewData.clientContext.activePet.name} <span className="font-mono text-[10px] text-slate-500">({overviewData.clientContext.activePet.code})</span></div>
+                      <div className="text-slate-600">{overviewData.clientContext.activePet.species || '-'} • {overviewData.clientContext.activePet.breed || '-'} • {overviewData.clientContext.activePet.gender || '-'}</div>
+                      {overviewData.clientContext.activePet.allergies && <div className="text-rose-700 font-semibold">Alergi: {overviewData.clientContext.activePet.allergies}</div>}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border p-4 space-y-2 text-xs">
+                  <div className="font-bold text-sm">Sub Akun Peliharaan</div>
+                  <input placeholder="Cari sub akun..." value={subSearch} onChange={(e) => setSubSearch(e.target.value)} className="w-full rounded-lg border px-2.5 py-1.5" />
+                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                    {overviewData.clientContext.subAccounts.filter((sa) => sa.name.toLowerCase().includes(subSearch.toLowerCase())).map((sa) => (
+                      <button key={sa.id} type="button" onClick={async () => { await api.post(`/appointments/${overviewData.booking.id}/switch-patient`, { subAccountId: sa.id }); await openBookingOverview(overviewData.booking.id); }} className={`w-full rounded-lg px-2.5 py-1.5 text-left flex justify-between ${sa.id === overviewData.booking.subAccountId ? 'bg-teal-50 font-bold text-teal-800 border border-teal-200' : 'hover:bg-slate-50'}`}>
+                        <span>{sa.name}</span><span className="text-slate-400">{sa.species || '-'}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border p-4 space-y-2 text-xs">
+                  <div className="font-bold text-sm">Booking Sebelumnya</div>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {overviewData.pastBookings.slice(0, 5).map((pb) => (
+                      <div key={pb.id} className="rounded-lg bg-slate-50 px-2.5 py-1.5">
+                        <div className="font-semibold">{new Date(pb.startAt).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' })}</div>
+                        <div className="text-slate-600">{pb.patientName || '-'}, {pb.serviceName}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DEPOSIT TOP-UP MODAL DI DALAM BOOKING */}
+      {depositModalOpen && overviewData && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4">
+          <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/customers/${overviewData.booking.customerId}/credit-topup`, { amount: Number(depositAmount), notes: `Deposit Booking ${overviewData.booking.patientName || ''}` }); setDepositModalOpen(false); await openBookingOverview(overviewData.booking.id); }} className="w-full max-w-sm space-y-3 rounded-2xl border bg-white p-5 text-xs">
+            <div className="flex items-center justify-between"><h3 className="font-bold text-sm">Tambah Deposit Klien</h3><button type="button" onClick={() => setDepositModalOpen(false)}><X className="h-4 w-4" /></button></div>
+            <input type="number" min={1000} required value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm" />
+            <button type="submit" className="w-full rounded-xl bg-emerald-700 py-2 font-semibold text-white">Simpan Deposit</button>
+          </form>
+        </div>
+      )}
+
+      {/* CETAK LABEL RESEP DARI KERANJANG PASIEN */}
+      {rxLabelModalOpen && overviewData && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md space-y-3 rounded-2xl border bg-white p-5 text-xs">
+            <div className="flex items-center justify-between border-b pb-2"><h3 className="font-bold text-sm">Label Etiket Resep Obat</h3><button type="button" onClick={() => setRxLabelModalOpen(false)}><X className="h-4 w-4" /></button></div>
+            <div className="space-y-2">
+              {overviewData.cartItems.filter((ci) => ci.isPrescribed).map((ci) => (
+                <div key={ci.id} className="rounded-xl border border-dashed border-slate-400 p-3 space-y-1">
+                  <div className="font-bold text-teal-900">{overviewData.booking.locationName}</div>
+                  <div>Pemilik: <strong>{overviewData.booking.customerName}</strong> • Pasien: <strong>{overviewData.booking.patientName || '-'}</strong></div>
+                  <div className="text-sm font-bold">{ci.description} (&times;{ci.quantity})</div>
+                  <div className="text-slate-500">Tanggal: {new Date().toLocaleDateString('id-ID')}</div>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setRxLabelModalOpen(false)} className="rounded-lg border px-3 py-1.5">Tutup</button><button type="button" onClick={() => window.print()} className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white"><Printer className="inline h-3.5 w-3.5 mr-1" /> Cetak</button></div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

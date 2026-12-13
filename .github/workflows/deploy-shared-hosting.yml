@@ -1,0 +1,120 @@
+name: Auto-Deploy Assya ERP ke Shared Hosting (FTPS)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-shared-hosting
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    name: Build SPA & Laravel lalu Deploy via FTPS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Setup PHP 8.3 & Composer
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+
+      - name: Type-check & Build Frontend SPA (Vite)
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend run build
+
+      - name: Prepare Staging Layout (assya-app & public_html)
+        run: |
+          mkdir -p deploy-stage/assya-app deploy-stage/public_html
+
+          cp -r backend/app backend/bootstrap backend/config backend/database backend/resources backend/routes deploy-stage/assya-app/
+          cp backend/artisan backend/composer.json backend/composer.lock deploy-stage/assya-app/
+          rm -f deploy-stage/assya-app/bootstrap/cache/*.php
+
+          mkdir -p deploy-stage/assya-app/storage/app/public/uploads \
+                   deploy-stage/assya-app/storage/framework/cache/data \
+                   deploy-stage/assya-app/storage/framework/sessions \
+                   deploy-stage/assya-app/storage/framework/views \
+                   deploy-stage/assya-app/storage/logs
+
+          composer install --working-dir=deploy-stage/assya-app --no-dev --prefer-dist --optimize-autoloader --no-interaction --no-progress
+          find deploy-stage/assya-app/vendor -type d -name ".git" -exec rm -rf {} +
+
+          cp -r frontend/dist/* deploy-stage/public_html/
+          cp backend/public/.htaccess deploy-stage/public_html/.htaccess
+          [ -f backend/public/favicon.ico ] && cp backend/public/favicon.ico deploy-stage/public_html/favicon.ico || true
+          [ -f backend/public/robots.txt ] && cp backend/public/robots.txt deploy-stage/public_html/robots.txt || true
+
+          printf '%s\n' \
+            '<?php' \
+            '' \
+            'use Illuminate\Foundation\Application;' \
+            'use Illuminate\Http\Request;' \
+            '' \
+            "define('LARAVEL_START', microtime(true));" \
+            '' \
+            "if (file_exists(\$maintenance = __DIR__.'/../assya-app/storage/framework/maintenance.php')) {" \
+            '    require $maintenance;' \
+            '}' \
+            '' \
+            "require __DIR__.'/../assya-app/vendor/autoload.php';" \
+            '' \
+            '/** @var Application $app */' \
+            "\$app = require_once __DIR__.'/../assya-app/bootstrap/app.php';" \
+            '$app->usePublicPath(__DIR__);' \
+            '' \
+            '$app->handleRequest(Request::capture());' \
+            > deploy-stage/public_html/index.php
+
+      - name: Deploy Web Root (public_html) via FTPS
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./deploy-stage/public_html/
+          server-dir: ${{ secrets.FTP_PUBLIC_DIR || './public_html/' }}
+          dangerous-clean-slate: false
+          exclude: |
+            **/.git*
+            .well-known/**
+            cgi-bin/**
+
+      - name: Deploy Laravel Backend (assya-app) via FTPS
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./deploy-stage/assya-app/
+          server-dir: ${{ secrets.FTP_APP_DIR || './assya-app/' }}
+          dangerous-clean-slate: false
+          exclude: |
+            **/.git*
+            .env
+            .env.*
+            storage/**
+            bootstrap/cache/*.php

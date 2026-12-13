@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   ASSYA CLINICAL UI — DESIGN TOKENS (15-UI-UX-DESIGN-SYSTEM/design-tokens.md)
+   ============================================================================ */
+:root {
+  --bg-canvas: #f6f8fa;
+  --bg-surface: #ffffff;
+  --bg-surface-subtle: #eef2f6;
+  --border-default: #d8e0e8;
+  --border-focus: #0f766e;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --brand-primary: #0f766e;
+  --brand-primary-hover: #115e59;
+  --brand-primary-soft: #ccfbf1;
+  --brand-accent: #2563eb;
+
+  --status-success-fg: #15803d;
+  --status-success-bg: #dcfce7;
+  --status-warning-fg: #b45309;
+  --status-warning-bg: #fef3c7;
+  --status-danger-fg: #b91c1c;
+  --status-danger-bg: #fee2e2;
+  --status-info-fg: #0369a1;
+  --status-info-bg: #e0f2fe;
+  --status-locked-fg: #6d28d9;
+  --status-locked-bg: #ede9fe;
+
+  --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.08);
+  --shadow-popover: 0 10px 25px -5px rgba(15, 23, 42, 0.12), 0 8px 10px -6px rgba(15, 23, 42, 0.06);
+  --shadow-drawer: -8px 0 30px rgba(15, 23, 42, 0.14);
+}
+
+html.dark {
+  --bg-canvas: #0b1117;
+  --bg-surface: #131b24;
+  --bg-surface-subtle: #1b2633;
+  --border-default: #273545;
+  --border-focus: #2dd4bf;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

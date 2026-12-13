@@ -1,0 +1,1879 @@
+openapi: 3.0.3
+info:
+  title: Assya Clinic & Veterinary ERP API
+  version: 1.0.0
+  description: >
+    Clean-room REST API specification for Assya Clinic & Veterinary ERP.
+    Derived from Fase 1 discovery and Fase 2 Bounded Contexts (IAM, LOC, CRM, SVC, INV, PRM, CAL, FIN, INT).
+    All monetary values are represented as decimal strings or numbers in IDR (NUMERIC(18,2)) and timestamps in ISO-8601 UTC.
+servers:
+  - url: https://api.assya-erp.local/api/v1
+    description: Production / Staging API Gateway
+  - url: http://localhost:8080/api/v1
+    description: Local Development Server
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Auth & IAM
+    description: JWT authentication, tenant context, security groups, access control, staff, leave & QR timesheets
+  - name: Locations & Queue
+    description: Branches, capacity-constrained facilities, closed dates, real-time queue board, static data
+  - name: Clients & Patients
+    description: Customers, sub-accounts (pets/patients), groups, merge, self-registration, credit balances
+  - name: Services & Clinical
+    description: Service catalog, category tree, policies, treatment plans, subscriptions, SOAP clinical notes
+  - name: Products & Inventory
+    description: Products, FEFO batches, location stocks, bundles, volume pricing, restock, prescriptions
+  - name: Promotions
+    description: Discounts, promo packages, customer packages, partners, news feed
+  - name: Calendar & Messaging
+    description: Appointments, conflict-checked slots, waitlist, message hub threads & multi-channel delivery
+  - name: Finance & Accounting
+    description: Quotations, sales invoices, payments, credit notes, refunds, expenses, taxes, commissions
+  - name: Dashboard, Reports & Integrations
+    description: Home KPIs, report catalog & async exports, bulk imports, Sweetpew & SATUSEHAT connectors
+
+paths:
+  # ===========================================================================
+  # 1. AUTH & IAM
+  # ===========================================================================
+  /auth/login:
+    post:
+      tags: [Auth & IAM]
+      summary: Authenticate user and issue JWT access & refresh tokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokenResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '423':
+          description: Account temporarily locked after repeated failed attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /auth/refresh:
+    post:
+      tags: [Auth & IAM]
+      summary: Rotate refresh token and issue new access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Token rotated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokenResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /auth/logout:
+    post:
+      tags: [Auth & IAM]
+      summary: Revoke current refresh token family
+      responses:
+        '204':
+          description: Logged out
+
+  /auth/me:
+    get:
+      tags: [Auth & IAM]
+      summary: Get current authenticated user, staff profile, assigned locations, and effective RBAC permissions
+      responses:
+        '200':
+          description: Current session context
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionContextResponse'
+
+  /iam/security-groups:
+    get:
+      tags: [Auth & IAM]
+      summary: List security groups
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PerPageParam'
+        - $ref: '#/components/parameters/SearchParam'
+      responses:
+        '200':
+          description: Paginated security groups
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGenericResponse'
+    post:
+      tags: [Auth & IAM]
+      summary: Create security group with permission matrix
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityGroupInput'
+      responses:
+        '201':
+          description: Security group created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+
+  /iam/access-control:
+    get:
+      tags: [Auth & IAM]
+      summary: Get tenant access control policy and permission comparison matrix
+      responses:
+        '200':
+          description: Policy and permission matrix
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+    put:
+      tags: [Auth & IAM]
+      summary: Update tenant access control policy (e.g. restrict_to_own_bookings) and write audit log
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [restrictToOwnBookings, enforceLocationScope]
+              properties:
+                restrictToOwnBookings:
+                  type: boolean
+                enforceLocationScope:
+                  type: boolean
+                sessionTimeoutMinutes:
+                  type: integer
+                  minimum: 15
+      responses:
+        '200':
+          description: Policy updated
+
+  /staff:
+    get:
+      tags: [Auth & IAM]
+      summary: List staff profiles
+      parameters:
+        - $ref: '#/components/parameters/LocationIdParam'
+        - $ref: '#/components/parameters/StatusParam'
+        - $ref: '#/components/parameters/SearchParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PerPageParam'
+      responses:
+        '200':
+          description: Staff list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGenericResponse'
+    post:
+      tags: [Auth & IAM]
+      summary: Create staff profile and optional login user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffProfileInput'
+      responses:
+        '201':
+          description: Staff created
+
+  /staff/leaves:
+    get:
+      tags: [Auth & IAM]
+      summary: List staff leave requests for approval or personal history
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, APPROVED, REJECTED, CANCELLED]
+      responses:
+        '200':
+          description: Leave requests
+    post:
+      tags: [Auth & IAM]
+      summary: Submit staff leave request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [staffId, leaveType, startDate, endDate]
+              properties:
+                staffId:
+                  type: string
+                  format: uuid
+                leaveType:
+                  type: string
+                  enum: [ANNUAL, SICK, UNPAID, SPECIAL]
+                startDate:
+                  type: string
+                  format: date
+                endDate:
+                  type: string
+                  format: date
+                reason:
+                  type: string
+      responses:
+        '201':
+          description: Leave request submitted
+
+  /staff/leaves/{leaveId}/decision:
+    post:
+      tags: [Auth & IAM]
+      summary: Approve or reject a leave request (updates leave balance and calendar availability)
+      parameters:
+        - $ref: '#/components/parameters/LeaveIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVED, REJECTED]
+                reviewNote:
+                  type: string
+      responses:
+        '200':
+          description: Leave decision applied
+
+  /timesheets/qr-token:
+    get:
+      tags: [Auth & IAM]
+      summary: Generate short-lived HMAC-signed QR token for location attendance kiosk
+      parameters:
+        - name: locationId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Rotating QR token payload with expiry
+
+  /timesheets/scan:
+    post:
+      tags: [Auth & IAM]
+      summary: Clock-in or clock-out via dynamic QR token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [qrToken, action]
+              properties:
+                qrToken:
+                  type: string
+                action:
+                  type: string
+                  enum: [CLOCK_IN, CLOCK_OUT]
+      responses:
+        '200':
+          description: Timesheet recorded
+
+  /audit-logs:
+    get:
+      tags: [Auth & IAM]
+      summary: Query immutable audit logs (Settings history, Access Control, Merge, Credit Notes, Exports)
+      parameters:
+        - name: moduleKey
+          in: query
+          schema:
+            type: string
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/PageParam'
+      responses:
+        '200':
+          description: Audit log entries
+
+  # ===========================================================================
+  # 2. LOCATIONS, FACILITIES, CLOSED DATES & QUEUE
+  # ===========================================================================
+  /locations:
+    get:
+      tags: [Locations & Queue]
+      summary: List locations/branches
+      responses:
+        '200':
+          description: Locations list
+    post:
+      tags: [Locations & Queue]
+      summary: Create location/branch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocationInput'
+      responses:
+        '201':
+          description: Location created
+
+  /facilities:
+    get:
+      tags: [Locations & Queue]
+      summary: List capacity-constrained facilities
+      parameters:
+        - $ref: '#/components/parameters/LocationIdParam'
+      responses:
+        '200':
+          description: Facilities list
+    post:
+      tags: [Locations & Queue]
+      summary: Create facility
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FacilityInput'
+      responses:
+        '201':
+          description: Facility created
+
+  /closed-dates:
+    get:
+      tags: [Locations & Queue]
+      summary: List closed dates for locations or facilities
+      parameters:
+        - $ref: '#/components/parameters/LocationIdParam'
+      responses:
+        '200':
+          description: Closed dates
+    post:
+      tags: [Locations & Queue]
+      summary: Register closed date / holiday unavailability
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, startAt, endAt]
+              properties:
+                locationId:
+                  type: string
+                  format: uuid
+                facilityId:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+                startAt:
+                  type: string
+                  format: date-time
+                endAt:
+                  type: string
+                  format: date-time
+                isAllDay:
+                  type: boolean
+                reason:
+                  type: string
+      responses:
+        '201':
+          description: Closed date created
+
+  /queue/board:
+    get:
+      tags: [Locations & Queue]
+      summary: Get live queue board tokens grouped by stage for a location
+      parameters:
+        - name: locationId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: queueDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Active queue board state
+
+  /queue/tokens:
+    post:
+      tags: [Locations & Queue]
+      summary: Issue new queue token (walk-in or from checked-in appointment)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [locationId, customerId, laneName]
+              properties:
+                locationId:
+                  type: string
+                  format: uuid
+                customerId:
+                  type: string
+                  format: uuid
+                subAccountId:
+                  type: string
+                  format: uuid
+                appointmentId:
+                  type: string
+                  format: uuid
+                laneName:
+                  type: string
+                  enum: [CONSULTATION, GROOMING, PAYMENT]
+      responses:
+        '201':
+          description: Queue token issued
+
+  /queue/tokens/{tokenId}/transition:
+    post:
+      tags: [Locations & Queue]
+      summary: Transition queue token state (CALL, START_SERVICE, READY_PAYMENT, COMPLETE, SKIP)
+      parameters:
+        - name: tokenId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [CALL, START_SERVICE, READY_PAYMENT, COMPLETE, SKIP, CANCEL]
+                counterLabel:
+                  type: string
+      responses:
+        '200':
+          description: Queue token transitioned
+
+  /static-data:
+    get:
+      tags: [Locations & Queue]
+      summary: List reusable dropdown static data items across modules
+      parameters:
+        - name: moduleKey
+          in: query
+          schema:
+            type: string
+            enum: [PROMOTION, SERVICE, PRODUCT, LOCATION, CLIENT, STAFF, FINANCE]
+        - name: itemType
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Static data list
+    post:
+      tags: [Locations & Queue]
+      summary: Create static data item
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [moduleKey, itemType, name]
+              properties:
+                moduleKey:
+                  type: string
+                  enum: [PROMOTION, SERVICE, PRODUCT, LOCATION, CLIENT, STAFF, FINANCE]
+                itemType:
+                  type: string
+                name:
+                  type: string
+                description:
+                  type: string
+      responses:
+        '201':
+          description: Static data created
+
+  # ===========================================================================
+  # 3. CLIENTS & PATIENTS (CRM)
+  # ===========================================================================
+  /customers:
+    get:
+      tags: [Clients & Patients]
+      summary: List customers with filters (group, branch, gender, search)
+      parameters:
+        - $ref: '#/components/parameters/SearchParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/PerPageParam'
+      responses:
+        '200':
+          description: Paginated customers
+    post:
+      tags: [Clients & Patients]
+      summary: Create customer profile with optional contacts, addresses, and sub-accounts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerInput'
+      responses:
+        '201':
+          description: Customer created
+
+  /customers/{customerId}:
+    get:
+      tags: [Clients & Patients]
+      summary: Get customer 360 profile including sub-accounts, credit balance, packages, and recent visits
+      parameters:
+        - $ref: '#/components/parameters/CustomerIdParam'
+      responses:
+        '200':
+          description: Customer detail
+    patch:
+      tags: [Clients & Patients]
+      summary: Update customer profile
+      parameters:
+        - $ref: '#/components/parameters/CustomerIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerInput'
+      responses:
+        '200':
+          description: Customer updated
+
+  /customers/{customerId}/sub-accounts:
+    post:
+      tags: [Clients & Patients]
+      summary: Add patient / pet sub-account under customer
+      parameters:
+        - $ref: '#/components/parameters/CustomerIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubAccountInput'
+      responses:
+        '201':
+          description: Sub-account created
+
+  /customers/merge:
+    post:
+      tags: [Clients & Patients]
+      summary: Atomically merge duplicate source customer into target customer with conflict resolution & audit log
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceCustomerId, targetCustomerId, resolutionStrategy]
+              properties:
+                sourceCustomerId:
+                  type: string
+                  format: uuid
+                targetCustomerId:
+                  type: string
+                  format: uuid
+                resolutionStrategy:
+                  type: object
+                  additionalProperties:
+                    type: string
+                    enum: [KEEP_TARGET, USE_SOURCE]
+      responses:
+        '200':
+          description: Merge completed
+
+  /public/self-registration/{publicSlug}:
+    post:
+      tags: [Clients & Patients]
+      summary: Public endpoint for client self-registration kiosk/QR
+      security: []
+      parameters:
+        - name: publicSlug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '202':
+          description: Self-registration submission received
+
+  # ===========================================================================
+  # 4. SERVICES & CLINICAL CARE
+  # ===========================================================================
+  /services:
+    get:
+      tags: [Services & Clinical]
+      summary: List services and classes
+      parameters:
+        - name: serviceType
+          in: query
+          schema:
+            type: string
+            enum: [SERVICE, CLASS]
+        - $ref: '#/components/parameters/LocationIdParam'
+        - $ref: '#/components/parameters/StatusParam'
+      responses:
+        '200':
+          description: Services list
+    post:
+      tags: [Services & Clinical]
+      summary: Create service or class
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceInput'
+      responses:
+        '201':
+          description: Service created
+
+  /service-categories/tree:
+    get:
+      tags: [Services & Clinical]
+      summary: Get hierarchical parent-child service category tree
+      responses:
+        '200':
+          description: Nested category tree
+
+  /treatment-plans:
+    get:
+      tags: [Services & Clinical]
+      summary: List treatment plans
+      responses:
+        '200':
+          description: Treatment plans list
+    post:
+      tags: [Services & Clinical]
+      summary: Create treatment plan with service/product items
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, durationDays, items]
+              properties:
+                name:
+                  type: string
+                diagnosis:
+                  type: string
+                locationId:
+                  type: string
+                  format: uuid
+                durationDays:
+                  type: integer
+                  minimum: 1
+                totalPrice:
+                  type: number
+                items:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '201':
+          description: Treatment plan created
+
+  /clinical-notes:
+    post:
+      tags: [Services & Clinical]
+      summary: Record SOAP clinical note & diagnosis for a patient sub-account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClinicalNoteInput'
+      responses:
+        '201':
+          description: Clinical note saved
+
+  # ===========================================================================
+  # 5. PRODUCTS & INVENTORY
+  # ===========================================================================
+  /products:
+    get:
+      tags: [Products & Inventory]
+      summary: List products (costPrice is masked unless user has inventory.cost:read permission)
+      parameters:
+        - $ref: '#/components/parameters/LocationIdParam'
+        - $ref: '#/components/parameters/SearchParam'
+        - $ref: '#/components/parameters/PageParam'
+      responses:
+        '200':
+          description: Product catalog list
+    post:
+      tags: [Products & Inventory]
+      summary: Create product
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductInput'
+      responses:
+        '201':
+          description: Product created
+
+  /products/{productId}/cost-reveal:
+    post:
+      tags: [Products & Inventory]
+      summary: Audit-logged explicit reveal of product cost price when require_click_to_view_cost is enabled
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Cost price revealed and access logged
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /product-bundles:
+    get:
+      tags: [Products & Inventory]
+      summary: List product bundles (Regular, Compound Med / Obat Racik, Service Bundle)
+      responses:
+        '200':
+          description: Bundles list
+    post:
+      tags: [Products & Inventory]
+      summary: Create product bundle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, bundleType, items]
+              properties:
+                name:
+                  type: string
+                bundleType:
+                  type: string
+                  enum: [REGULAR, COMPOUND_MED, SERVICE_BUNDLE]
+                bundlePrice:
+                  type: number
+                items:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '201':
+          description: Bundle created
+
+  /restock-orders:
+    get:
+      tags: [Products & Inventory]
+      summary: List restock orders
+      responses:
+        '200':
+          description: Restock orders
+    post:
+      tags: [Products & Inventory]
+      summary: Create restock order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [locationId, reasonType, items]
+              properties:
+                locationId:
+                  type: string
+                  format: uuid
+                supplierId:
+                  type: string
+                  format: uuid
+                reasonType:
+                  type: string
+                  enum: [SCHEDULED, UNEXPECTED_LOW_STOCK, OTHER]
+                estimatedArrivalAt:
+                  type: string
+                  format: date-time
+                items:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '201':
+          description: Restock order created
+
+  /restock-orders/{restockId}/receive:
+    post:
+      tags: [Products & Inventory]
+      summary: Receive restock items, create product batches, and append stock_ledger_entries
+      parameters:
+        - name: restockId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [receivedItems]
+              properties:
+                receivedItems:
+                  type: array
+                  items:
+                    type: object
+                    required: [restockItemId, receivedQty, batchNumber]
+                    properties:
+                      restockItemId:
+                        type: string
+                        format: uuid
+                      receivedQty:
+                        type: number
+                      batchNumber:
+                        type: string
+                      expiryDate:
+                        type: string
+                        format: date
+      responses:
+        '200':
+          description: Stock received and ledger updated
+
+  /prescriptions/{prescriptionId}/sign-and-dispense:
+    post:
+      tags: [Products & Inventory]
+      summary: Digitally sign prescription (mandatory for psychotropics) and dispense FEFO batch stock
+      parameters:
+        - name: prescriptionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signaturePin]
+              properties:
+                signaturePin:
+                  type: string
+      responses:
+        '200':
+          description: Prescription signed and dispensed
+
+  # ===========================================================================
+  # 6. PROMOTIONS
+  # ===========================================================================
+  /promotions/discounts:
+    get:
+      tags: [Promotions]
+      summary: List discounts (Per Order / Per Item)
+      responses:
+        '200':
+          description: Discounts list
+    post:
+      tags: [Promotions]
+      summary: Create discount rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscountInput'
+      responses:
+        '201':
+          description: Discount created
+
+  /promotions/packages:
+    get:
+      tags: [Promotions]
+      summary: List promo packages
+      responses:
+        '200':
+          description: Promo packages list
+    post:
+      tags: [Promotions]
+      summary: Create promo package
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, packagePrice, items]
+              properties:
+                name:
+                  type: string
+                packagePrice:
+                  type: number
+                validityDays:
+                  type: integer
+                items:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '201':
+          description: Promo package created
+
+  # ===========================================================================
+  # 7. CALENDAR & MESSAGING
+  # ===========================================================================
+  /appointments:
+    get:
+      tags: [Calendar & Messaging]
+      summary: Query calendar appointments (filtered by staff/facility/status and restricted if own-booking policy applies)
+      parameters:
+        - name: startAt
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: endAt
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/LocationIdParam'
+        - name: staffId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: facilityId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Appointments within range
+    post:
+      tags: [Calendar & Messaging]
+      summary: Book appointment with atomic conflict check (staff + buffer + facility capacity + closed dates + daily limit)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppointmentInput'
+      responses:
+        '201':
+          description: Appointment created
+        '409':
+          description: Scheduling conflict (staff busy, facility at capacity, closed date, or daily limit reached)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /appointments/{appointmentId}/status:
+    patch:
+      tags: [Calendar & Messaging]
+      summary: Transition appointment status (CHECKED_IN auto-creates queue token)
+      parameters:
+        - name: appointmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [CONFIRMED, CHECKED_IN, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW, REJECTED]
+                reasonStaticId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Appointment status updated
+
+  /messages/threads:
+    get:
+      tags: [Calendar & Messaging]
+      summary: List message hub threads by folder/category
+      parameters:
+        - name: folder
+          in: query
+          schema:
+            type: string
+            enum: [INBOX, STARRED, IMPORTANT, CUSTOMER, PARTNER, SENT, DRAFTS, ALL]
+      responses:
+        '200':
+          description: Message threads
+    post:
+      tags: [Calendar & Messaging]
+      summary: Send new outbound message via IN_APP, EMAIL, SMS, or WHATSAPP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, channel, bodyText]
+              properties:
+                customerId:
+                  type: string
+                  format: uuid
+                partnerId:
+                  type: string
+                  format: uuid
+                category:
+                  type: string
+                  enum: [CUSTOMER, PARTNER]
+                channel:
+                  type: string
+                  enum: [IN_APP, EMAIL, SMS, WHATSAPP]
+                subject:
+                  type: string
+                bodyText:
+                  type: string
+      responses:
+        '201':
+          description: Message queued for delivery
+
+  # ===========================================================================
+  # 8. FINANCE & ACCOUNTING
+  # ===========================================================================
+  /quotations:
+    get:
+      tags: [Finance & Accounting]
+      summary: List quotations
+      responses:
+        '200':
+          description: Quotations list
+    post:
+      tags: [Finance & Accounting]
+      summary: Create quotation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceOrQuoteInput'
+      responses:
+        '201':
+          description: Quotation created
+
+  /quotations/{quotationId}/convert:
+    post:
+      tags: [Finance & Accounting]
+      summary: Atomically convert accepted quotation into a sales invoice
+      parameters:
+        - name: quotationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Converted to sales invoice
+
+  /sales-invoices:
+    get:
+      tags: [Finance & Accounting]
+      summary: List sales invoices with payment status filter
+      parameters:
+        - $ref: '#/components/parameters/LocationIdParam'
+        - name: paymentStatus
+          in: query
+          schema:
+            type: string
+            enum: [DRAFT, UNPAID, PARTIALLY_PAID, PAID, OVERPAID, VOID]
+      responses:
+        '200':
+          description: Sales invoices list
+    post:
+      tags: [Finance & Accounting]
+      summary: Issue sales invoice (deducts FEFO stock, applies discounts & tax mappings, accrues commission)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceOrQuoteInput'
+      responses:
+        '201':
+          description: Sales invoice created
+
+  /sales-invoices/{invoiceId}/payments:
+    post:
+      tags: [Finance & Accounting]
+      summary: Record payment against invoice (supports cash, card, QRIS, bank transfer, or deposit credit)
+      parameters:
+        - name: invoiceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKeyParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentMethod, amount]
+              properties:
+                paymentMethod:
+                  type: string
+                  enum: [CASH, CARD, BANK_TRANSFER, QRIS, EWALLET, DEPOSIT_CREDIT]
+                amount:
+                  type: number
+                  exclusiveMinimum: 0
+                referenceNo:
+                  type: string
+      responses:
+        '201':
+          description: Payment posted and invoice balance updated
+
+  /credit-notes:
+    post:
+      tags: [Finance & Accounting]
+      summary: Issue credit note adjusting a previous sales invoice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoiceId, reason, disposition, items]
+              properties:
+                invoiceId:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+                disposition:
+                  type: string
+                  enum: [APPLY_TO_INVOICE, CUSTOMER_CREDIT, REFUND]
+                items:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '201':
+          description: Credit note created
+
+  /expenses:
+    get:
+      tags: [Finance & Accounting]
+      summary: List clinic expenses grouped by 5 lifecycle tabs
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [CURRENT, PENDING_APPROVAL, PENDING_PAYMENT, COMPLETED, RECURRING]
+        - $ref: '#/components/parameters/LocationIdParam'
+      responses:
+        '200':
+          description: Expenses list
+    post:
+      tags: [Finance & Accounting]
+      summary: Create clinic expense
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [locationId, reportingDate, amount, description]
+              properties:
+                locationId:
+                  type: string
+                  format: uuid
+                reportingDate:
+                  type: string
+                  format: date
+                receiptDate:
+                  type: string
+                  format: date
+                paymentDueDate:
+                  type: string
+                  format: date
+                amount:
+                  type: number
+                description:
+                  type: string
+      responses:
+        '201':
+          description: Expense created
+
+  # ===========================================================================
+  # 9. DASHBOARD, REPORTS, BULK IMPORT & INTEGRATIONS
+  # ===========================================================================
+  /dashboard/overview:
+    get:
+      tags: [Dashboard, Reports & Integrations]
+      summary: Get Home Overview 6 KPIs, period comparison series, and category/segment donut charts
+      parameters:
+        - name: startDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/LocationIdParam'
+      responses:
+        '200':
+          description: Dashboard overview analytics payload
+
+  /reports/catalog:
+    get:
+      tags: [Dashboard, Reports & Integrations]
+      summary: List permitted reports grouped by category (Bookings, Customers, Deposit, Expenses, Products, Sales, Service, Staff)
+      responses:
+        '200':
+          description: Report catalog
+
+  /reports/{reportKey}/export:
+    post:
+      tags: [Dashboard, Reports & Integrations]
+      summary: Trigger async report export (CSV/XLSX/PDF) with mandatory audit logging for sensitive reports
+      parameters:
+        - name: reportKey
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [format, filters]
+              properties:
+                format:
+                  type: string
+                  enum: [CSV, XLSX, PDF]
+                filters:
+                  type: object
+      responses:
+        '202':
+          description: Export job accepted
+
+  /bulk-imports:
+    post:
+      tags: [Dashboard, Reports & Integrations]
+      summary: Upload CSV or XLSX for bulk import validation and execution
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [moduleKey, file]
+              properties:
+                moduleKey:
+                  type: string
+                  enum: [SERVICE, PRODUCT, CUSTOMER]
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '202':
+          description: Bulk import job queued
+
+  /integrations/sweetpew/connections:
+    get:
+      tags: [Dashboard, Reports & Integrations]
+      summary: List Sweetpew store connections with sync status and progress
+      responses:
+        '200':
+          description: Sweetpew connections list
+
+  /integrations/sweetpew/webhooks/bookings:
+    post:
+      tags: [Dashboard, Reports & Integrations]
+      summary: Idempotent webhook receiver for external Sweetpew storefront bookings
+      security:
+        - WebhookSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [externalBookingId, storeId, startAt, endAt]
+              properties:
+                externalBookingId:
+                  type: string
+                storeId:
+                  type: string
+                  format: uuid
+                startAt:
+                  type: string
+                  format: date-time
+                endAt:
+                  type: string
+                  format: date-time
+      responses:
+        '202':
+          description: Booking accepted
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    WebhookSignature:
+      type: apiKey
+      in: header
+      name: X-Sweetpew-Signature
+
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PerPageParam:
+      name: perPage
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    SearchParam:
+      name: q
+      in: query
+      schema:
+        type: string
+    LocationIdParam:
+      name: locationId
+      in: query
+      schema:
+        type: string
+        format: uuid
+    StatusParam:
+      name: status
+      in: query
+      schema:
+        type: string
+    CustomerIdParam:
+      name: customerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LeaveIdParam:
+      name: leaveId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKeyParam:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    UnauthorizedError:
+      description: Missing, expired, or invalid JWT access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ForbiddenError:
+      description: Authenticated user lacks required RBAC permission or scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    SuccessEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+        meta:
+          type: object
+
+    PaginatedGenericResponse:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            type: object
+        meta:
+          type: object
+          properties:
+            page:
+              type: integer
+            perPage:
+              type: integer
+            totalItems:
+              type: integer
+            totalPages:
+              type: integer
+
+    ErrorEnvelope:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: SCHEDULING_CONFLICT
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+            requestId:
+              type: string
+
+    LoginRequest:
+      type: object
+      required: [tenantCode, identifier, password]
+      properties:
+        tenantCode:
+          type: string
+        identifier:
+          type: string
+          description: Username or email
+        password:
+          type: string
+          format: password
+
+    AuthTokenResponse:
+      type: object
+      required: [accessToken, refreshToken, expiresInSeconds, tokenType]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresInSeconds:
+          type: integer
+          example: 900
+        tokenType:
+          type: string
+          example: Bearer
+
+    SessionContextResponse:
+      type: object
+      properties:
+        userId:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        staffId:
+          type: string
+          format: uuid
+        restrictToOwnBookings:
+          type: boolean
+        assignedLocationIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        permissions:
+          type: array
+          items:
+            type: string
+            example: inventory.cost_price:READ:ALL
+
+    SecurityGroupInput:
+      type: object
+      required: [name, permissions]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: object
+            required: [moduleKey, resourceKey, action, scope]
+            properties:
+              moduleKey:
+                type: string
+              resourceKey:
+                type: string
+              action:
+                type: string
+                enum: [READ, CREATE, UPDATE, DELETE, EXPORT, APPROVE, CONFIGURE]
+              scope:
+                type: string
+                enum: [ALL, LOCATION, OWN]
+
+    StaffProfileInput:
+      type: object
+      required: [firstName]
+      properties:
+        firstName:
+          type: string
+        lastName:
+          type: string
+        jobTitle:
+          type: string
+        defaultLocationId:
+          type: string
+          format: uuid
+        dailyBookingLimit:
+          type: integer
+          minimum: 0
+        locationIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        serviceIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    LocationInput:
+      type: object
+      required: [code, name, locationType]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        locationType:
+          type: string
+          enum: [CLINIC, BRANCH, MOBILE_OFFSITE, WAREHOUSE]
+        addressLine:
+          type: string
+        city:
+          type: string
+        phone:
+          type: string
+
+    FacilityInput:
+      type: object
+      required: [locationId, name, facilityType, capacity]
+      properties:
+        locationId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        facilityType:
+          type: string
+          enum: [ROOM, INPATIENT_CAGE, OPERATING_THEATER, EQUIPMENT, GROOMING_STATION]
+        capacity:
+          type: integer
+          minimum: 1
+        unitLabel:
+          type: string
+
+    CustomerInput:
+      type: object
+      required: [firstName, lastName, customerType]
+      properties:
+        customerType:
+          type: string
+          enum: [INDIVIDUAL, BUSINESS]
+        firstName:
+          type: string
+        lastName:
+          type: string
+        customerGroupId:
+          type: string
+          format: uuid
+        branchLocationId:
+          type: string
+          format: uuid
+        gender:
+          type: string
+          enum: [MALE, FEMALE, OTHER, UNSPECIFIED]
+
+    SubAccountInput:
+      type: object
+      required: [name, subjectKind]
+      properties:
+        name:
+          type: string
+        subjectKind:
+          type: string
+          enum: [PET, HUMAN_DEPENDENT, OTHER]
+        species:
+          type: string
+        breed:
+          type: string
+        gender:
+          type: string
+          enum: [MALE, FEMALE, NEUTERED_MALE, SPAYED_FEMALE, UNKNOWN]
+        dateOfBirth:
+          type: string
+          format: date
+
+    ServiceInput:
+      type: object
+      required: [name, serviceType, durationMinutes, basePrice]
+      properties:
+        name:
+          type: string
+        serviceType:
+          type: string
+          enum: [SERVICE, CLASS]
+        categoryId:
+          type: string
+          format: uuid
+        durationMinutes:
+          type: integer
+          minimum: 1
+        bufferBeforeMinutes:
+          type: integer
+          minimum: 0
+        bufferAfterMinutes:
+          type: integer
+          minimum: 0
+        basePrice:
+          type: number
+          minimum: 0
+
+    ClinicalNoteInput:
+      type: object
+      required: [customerId, subAccountId, staffId, diagnosisLabel]
+      properties:
+        customerId:
+          type: string
+          format: uuid
+        subAccountId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: string
+          format: uuid
+        staffId:
+          type: string
+          format: uuid
+        diagnosisCode:
+          type: string
+        diagnosisLabel:
+          type: string
+        subjectiveText:
+          type: string
+        objectiveText:
+          type: string
+        assessmentText:
+          type: string
+        planText:
+          type: string
+
+    ProductInput:
+      type: object
+      required: [sku, name, productType, sellPrice]
+      properties:
+        sku:
+          type: string
+        barcode:
+          type: string
+        name:
+          type: string
+        productType:
+          type: string
+          enum: [STANDARD, GROUP]
+        sellPrice:
+          type: number
+          minimum: 0
+        costPrice:
+          type: number
+          minimum: 0
+        isPrescriptionRequired:
+          type: boolean
+        isPsychotropic:
+          type: boolean
+
+    DiscountInput:
+      type: object
+      required: [name, scope, discountType, discountValue]
+      properties:
+        name:
+          type: string
+        code:
+          type: string
+        scope:
+          type: string
+          enum: [PER_ORDER, PER_ITEM]
+        discountType:
+          type: string
+          enum: [PERCENTAGE, FIXED_AMOUNT]
+        discountValue:
+          type: number
+          minimum: 0
+        isStackable:
+          type: boolean
+
+    AppointmentInput:
+      type: object
+      required: [locationId, customerId, serviceId, startAt, endAt]
+      properties:
+        locationId:
+          type: string
+          format: uuid
+        facilityId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        subAccountId:
+          type: string
+          format: uuid
+        serviceId:
+          type: string
+          format: uuid
+        staffId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          enum: [APPOINTMENT, CLASS_SESSION, BOARDING, BLOCKED_TIME]
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        notes:
+          type: string
+
+    InvoiceOrQuoteInput:
+      type: object
+      required: [locationId, customerId, items]
+      properties:
+        locationId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        subAccountId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [itemKind, itemRefId, quantity]
+            properties:
+              itemKind:
+                type: string
+                enum: [SERVICE, PRODUCT, BUNDLE, PROMO_PACKAGE, TREATMENT_PLAN, SUBSCRIPTION]
+              itemRefId:
+                type: string
+                format: uuid
+              quantity:
+                type: number
+                exclusiveMinimum: 0
+              staffId:
+                type: string
+                format: uuid
