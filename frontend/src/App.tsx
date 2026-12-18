@@ -7,6 +7,8 @@ import {
   Calendar,
   CheckCircle2,
   CreditCard,
+  FileScan,
+  GitMerge,
   Globe,
   Home,
   KeyRound,
@@ -16,12 +18,14 @@ import {
   Menu,
   MessageSquare,
   Package,
+  Plus,
   Search,
   Sparkles,
   Stethoscope,
   Tag,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { CommandPalette } from './components/CommandPalette';
 import { DEFAULT_BRANDING } from './components/ClinicLetterhead';
@@ -220,6 +224,12 @@ export function App() {
   const [pwModalOpen, setPwModalOpen] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', newPassword_confirmation: '' });
   const [pwStatus, setPwStatus] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  const [customerQuickAction, setCustomerQuickAction] = useState<'NEW_CLIENT' | 'SCAN_CARD' | 'MERGE_CUSTOMERS' | null>(null);
+  const [calendarQuickAction, setCalendarQuickAction] = useState<'CREATE_BOOKING' | null>(null);
+  const [financeQuickAction, setFinanceQuickAction] = useState<'CREATE_INVOICE' | null>(null);
+  const [productQuickAction, setProductQuickAction] = useState<'CREATE_PRODUCT' | null>(null);
+  const [serviceQuickAction, setServiceQuickAction] = useState<'CREATE_SERVICE' | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -666,6 +676,45 @@ export function App() {
           <div className="relative">
             <button
               type="button"
+              onClick={() => { setQuickMenuOpen((v) => !v); setNotifOpen(false); }}
+              className="inline-flex items-center gap-1 rounded-xl border bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              style={{ borderColor: 'var(--border-default)' }}
+              title="Menu Cepat (Klien, Scan Card OCR, Gabungkan Klien, Booking, POS)"
+            >
+              <Zap className="h-3.5 w-3.5 text-amber-600" /> <span className="hidden sm:inline">Menu Cepat</span>
+            </button>
+            {quickMenuOpen && (
+              <div className="absolute right-0 mt-2 w-60 rounded-2xl border bg-white py-1.5 text-xs shadow-xl z-50" style={{ borderColor: 'var(--border-default)' }}>
+                <div className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">Menu Cepat Klien</div>
+                <button type="button" onClick={() => { setQuickMenuOpen(false); navigateTo('customers'); setCustomerQuickAction('NEW_CLIENT'); }} className="flex w-full items-center gap-2 px-3 py-2 text-left font-semibold text-slate-800 hover:bg-slate-50">
+                  <Plus className="h-3.5 w-3.5 text-teal-700" /> Klien Baru
+                </button>
+                <button type="button" onClick={() => { setQuickMenuOpen(false); navigateTo('customers'); setCustomerQuickAction('SCAN_CARD'); }} className="flex w-full items-center gap-2 px-3 py-2 text-left font-semibold text-teal-800 hover:bg-teal-50">
+                  <FileScan className="h-3.5 w-3.5 text-teal-700" /> Klien (Scan Card OCR)
+                </button>
+                <button type="button" onClick={() => { setQuickMenuOpen(false); navigateTo('customers'); setCustomerQuickAction('MERGE_CUSTOMERS'); }} className="flex w-full items-center gap-2 px-3 py-2 text-left font-semibold text-indigo-800 hover:bg-indigo-50">
+                  <GitMerge className="h-3.5 w-3.5 text-indigo-700" /> Gabungkan Klien (Merge)
+                </button>
+                <div className="my-1 border-t" />
+                <div className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">Buat Cepat (Quick Create)</div>
+                <button type="button" onClick={() => { setQuickMenuOpen(false); navigateTo('calendar'); setCalendarQuickAction('CREATE_BOOKING'); }} className="flex w-full items-center gap-2 px-3 py-1.5 text-left font-semibold text-teal-800 hover:bg-teal-50">
+                  <Calendar className="h-3.5 w-3.5 text-teal-700" /> Buat Booking Baru
+                </button>
+                <button type="button" onClick={() => { setQuickMenuOpen(false); navigateTo('finance'); setFinanceQuickAction('CREATE_INVOICE'); }} className="flex w-full items-center gap-2 px-3 py-1.5 text-left font-semibold text-emerald-800 hover:bg-emerald-50">
+                  <CreditCard className="h-3.5 w-3.5 text-emerald-700" /> Buat Invoice POS Baru
+                </button>
+                <button type="button" onClick={() => { setQuickMenuOpen(false); navigateTo('products'); setProductQuickAction('CREATE_PRODUCT'); }} className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-50">
+                  <Package className="h-3.5 w-3.5 text-slate-600" /> Tambah Produk Baru
+                </button>
+                <button type="button" onClick={() => { setQuickMenuOpen(false); navigateTo('services'); setServiceQuickAction('CREATE_SERVICE'); }} className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-50">
+                  <Stethoscope className="h-3.5 w-3.5 text-slate-600" /> Tambah Servis Baru
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="relative">
+            <button
+              type="button"
               onClick={() => setNotifOpen((v) => !v)}
               className="relative rounded-xl border p-2 text-slate-600 hover:bg-slate-50"
               style={{ borderColor: 'var(--border-default)' }}
@@ -807,6 +856,8 @@ export function App() {
               currentStaffName={session?.staffName ?? ''}
               routeState={routeState}
               clinicBranding={clinicBranding}
+              quickAction={calendarQuickAction}
+              onClearQuickAction={() => setCalendarQuickAction(null)}
               onCreateAppointment={handleCreateAppointment}
               onUpdateAppointment={handleUpdateAppointment}
               onDeleteAppointment={handleDeleteAppointment}
@@ -825,6 +876,8 @@ export function App() {
               invoices={invoices}
               clinicBranding={clinicBranding}
               liveConnected={liveConnected}
+              quickAction={customerQuickAction}
+              onClearQuickAction={() => setCustomerQuickAction(null)}
               onRefresh={() => syncFromApi(activeLocationId)}
               onCreateCustomer={handleCreateCustomer}
               onUpdateCustomer={handleUpdateCustomer}
@@ -838,6 +891,8 @@ export function App() {
               services={services}
               locations={locations}
               liveConnected={liveConnected}
+              quickAction={serviceQuickAction}
+              onClearQuickAction={() => setServiceQuickAction(null)}
               onCreate={handleCreateService}
               onUpdate={handleUpdateService}
               onDelete={handleDeleteService}
@@ -852,6 +907,8 @@ export function App() {
               liveConnected={liveConnected}
               routeState={routeState}
               clinicBranding={clinicBranding}
+              quickAction={productQuickAction}
+              onClearQuickAction={() => setProductQuickAction(null)}
               onRefresh={() => syncFromApi(activeLocationId)}
               onCreate={handleCreateProduct}
               onUpdate={handleUpdateProduct}
@@ -868,6 +925,8 @@ export function App() {
               locations={locations}
               liveConnected={liveConnected}
               clinicBranding={clinicBranding}
+              quickAction={financeQuickAction}
+              onClearQuickAction={() => setFinanceQuickAction(null)}
               onRefresh={() => syncFromApi(activeLocationId)}
               onCreateInvoice={handleCreateInvoice}
               onDeleteInvoice={handleDeleteInvoice}

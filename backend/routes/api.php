@@ -115,7 +115,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/customers/{customerId}/credit-topup', [CustomerController::class, 'topUpCredit'])->middleware('rbac:CRM,customer,UPDATE');
         Route::get('/customers/{customerId}/field-values', [CustomerController::class, 'fieldValues'])->middleware('rbac:CRM,customer,READ');
         Route::put('/customers/{customerId}/field-values', [CustomerController::class, 'saveFieldValues'])->middleware('rbac:CRM,customer,UPDATE');
+        Route::get('/customers/merge-preview', [CustomerController::class, 'mergePreview'])->middleware('rbac:CRM,customer,READ');
         Route::post('/customers/merge', [CustomerController::class, 'merge'])->middleware('rbac:CRM,customer_merge,APPROVE');
+        Route::post('/customers/scan-card', [CustomerController::class, 'scanCard'])->middleware('rbac:CRM,customer,CREATE');
         Route::get('/self-registrations', [CustomerController::class, 'selfRegistrations'])->middleware('rbac:CRM,customer,READ');
         Route::put('/self-registrations/config', [CustomerController::class, 'updateSelfRegistrationConfig'])->middleware('rbac:CRM,customer,UPDATE');
         Route::post('/self-registrations/{submissionId}/decision', [CustomerController::class, 'decideSelfRegistration'])->middleware('rbac:CRM,customer,APPROVE');

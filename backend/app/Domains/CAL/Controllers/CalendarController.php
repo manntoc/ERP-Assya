@@ -78,6 +78,8 @@ class CalendarController extends Controller
                 'bufferBeforeMin' => (int) $r->buffer_before_min,
                 'bufferAfterMin' => (int) $r->buffer_after_min,
                 'externalSource' => $r->external_source,
+                'repeatGroupId' => $r->repeat_group_id ?? null,
+                'repeatRule' => $r->repeat_rule_json ? json_decode($r->repeat_rule_json, true) : null,
                 'notes' => $r->notes,
             ]);
 
@@ -92,6 +94,8 @@ class CalendarController extends Controller
             'facilityId' => ['nullable', 'uuid'],
             'customerId' => ['required', 'uuid'],
             'subAccountId' => ['nullable', 'uuid'],
+            'subAccountIds' => ['nullable', 'array', 'min:1', 'max:20'],
+            'subAccountIds.*' => ['uuid'],
             'serviceId' => ['required', 'uuid'],
             'staffId' => ['nullable', 'uuid'],
             'startAt' => ['required', 'date'],
@@ -196,9 +200,24 @@ class CalendarController extends Controller
 
         $stage = $validated['queueStage'] ?? 'SCHEDULED';
         $isConfirmed = $validated['isConfirmed'] ?? ($stage !== 'ONLINE');
+        $targetSubIds = ! empty($validated['subAccountIds'])
+            ? array_values(array_unique($validated['subAccountIds']))
+            : [$validated['subAccountId'] ?? null];
+
+        if (! empty($validated['subAccountIds'])) {
+            $ownedCount = DB::table('customer_sub_accounts')
+                ->where('customer_id', $validated['customerId'])
+                ->where('tenant_id', $ctx['tenantId'])
+                ->whereIn('id', $targetSubIds)
+                ->count();
+            if ($ownedCount !== count($targetSubIds)) {
+                return response()->json(['success' => false, 'error' => ['code' => 'INVALID_SUB_ACCOUNT', 'message' => 'Sebagian sub-akun pasien tidak dimiliki oleh klien terpilih.']], 422);
+            }
+        }
+
         $createdIds = [];
 
-        DB::transaction(function () use ($ctx, $validated, $service, $baseStartAt, $baseEndAt, $repeatPeriod, $occurrences, $repeatGroupId, $stage, $isConfirmed, &$createdIds) {
+        DB::transaction(function () use ($ctx, $validated, $service, $baseStartAt, $baseEndAt, $repeatPeriod, $occurrences, $repeatGroupId, $stage, $isConfirmed, $targetSubIds, &$createdIds) {
             for ($occ = 0; $occ < $occurrences; $occ++) {
                 $startAt = match ($repeatPeriod) {
                     'DAILY' => $baseStartAt->copy()->addDays($occ),
@@ -215,55 +234,58 @@ class CalendarController extends Controller
 
                 $occStage = $occ === 0 ? $stage : 'SCHEDULED';
                 $occConfirmed = $occ === 0 ? $isConfirmed : true;
-                $id = (string) Str::uuid();
-                $createdIds[] = $id;
 
-                DB::table('appointments')->insert([
-                    'id' => $id,
-                    'tenant_id' => $ctx['tenantId'],
-                    'location_id' => $validated['locationId'],
-                    'facility_id' => $validated['facilityId'] ?? null,
-                    'customer_id' => $validated['customerId'],
-                    'sub_account_id' => $validated['subAccountId'] ?? null,
-                    'service_id' => $validated['serviceId'],
-                    'staff_id' => $validated['staffId'] ?? null,
-                    'event_type' => 'APPOINTMENT',
-                    'status' => 'CONFIRMED',
-                    'queue_stage' => $occStage,
-                    'is_confirmed' => $occConfirmed,
-                    'is_walk_in' => $validated['isWalkIn'] ?? false,
-                    'is_no_sale_required' => $validated['isNoSaleRequired'] ?? false,
-                    'is_emergency' => $validated['isEmergency'] ?? false,
-                    'arrived_at' => $occStage === 'ARRIVED' ? now() : null,
-                    'start_at' => $startAt,
-                    'end_at' => $endAt,
-                    'buffer_before_min' => $service->buffer_before_minutes,
-                    'buffer_after_min' => $service->buffer_after_minutes,
-                    'visit_reason' => $validated['visitReason'] ?? null,
-                    'repeat_rule_json' => ($occurrences > 1) ? json_encode(['period' => $repeatPeriod, 'occurrences' => $occurrences, 'index' => $occ + 1]) : null,
-                    'repeat_group_id' => $repeatGroupId,
-                    'external_source' => $occStage === 'ONLINE' ? 'SWEETPEW' : 'INTERNAL',
-                    'is_offsite' => $validated['isOffsite'] ?? false,
-                    'notes' => $validated['notes'] ?? null,
-                    'created_by' => $ctx['userId'],
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+                foreach ($targetSubIds as $subAccId) {
+                    $id = (string) Str::uuid();
+                    $createdIds[] = $id;
 
-                DB::table('appointment_services')->insert([
-                    'id' => (string) Str::uuid(),
-                    'tenant_id' => $ctx['tenantId'],
-                    'appointment_id' => $id,
-                    'service_id' => $validated['serviceId'],
-                    'staff_id' => $validated['staffId'] ?? null,
-                    'duration_minutes' => $service->duration_minutes ?? 30,
-                    'unit_price' => $service->base_price ?? 0,
-                    'created_at' => now(),
-                ]);
+                    DB::table('appointments')->insert([
+                        'id' => $id,
+                        'tenant_id' => $ctx['tenantId'],
+                        'location_id' => $validated['locationId'],
+                        'facility_id' => $validated['facilityId'] ?? null,
+                        'customer_id' => $validated['customerId'],
+                        'sub_account_id' => $subAccId,
+                        'service_id' => $validated['serviceId'],
+                        'staff_id' => $validated['staffId'] ?? null,
+                        'event_type' => 'APPOINTMENT',
+                        'status' => 'CONFIRMED',
+                        'queue_stage' => $occStage,
+                        'is_confirmed' => $occConfirmed,
+                        'is_walk_in' => $validated['isWalkIn'] ?? false,
+                        'is_no_sale_required' => $validated['isNoSaleRequired'] ?? false,
+                        'is_emergency' => $validated['isEmergency'] ?? false,
+                        'arrived_at' => $occStage === 'ARRIVED' ? now() : null,
+                        'start_at' => $startAt,
+                        'end_at' => $endAt,
+                        'buffer_before_min' => $service->buffer_before_minutes,
+                        'buffer_after_min' => $service->buffer_after_minutes,
+                        'visit_reason' => $validated['visitReason'] ?? null,
+                        'repeat_rule_json' => ($occurrences > 1) ? json_encode(['period' => $repeatPeriod, 'occurrences' => $occurrences, 'index' => $occ + 1]) : null,
+                        'repeat_group_id' => $repeatGroupId,
+                        'external_source' => $occStage === 'ONLINE' ? 'SWEETPEW' : 'INTERNAL',
+                        'is_offsite' => $validated['isOffsite'] ?? false,
+                        'notes' => $validated['notes'] ?? null,
+                        'created_by' => $ctx['userId'],
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+
+                    DB::table('appointment_services')->insert([
+                        'id' => (string) Str::uuid(),
+                        'tenant_id' => $ctx['tenantId'],
+                        'appointment_id' => $id,
+                        'service_id' => $validated['serviceId'],
+                        'staff_id' => $validated['staffId'] ?? null,
+                        'duration_minutes' => $service->duration_minutes ?? 30,
+                        'unit_price' => $service->base_price ?? 0,
+                        'created_at' => now(),
+                    ]);
+                }
             }
         });
 
-        return response()->json(['success' => true, 'data' => ['id' => $createdIds[0], 'createdIds' => $createdIds, 'status' => 'CONFIRMED']], 201);
+        return response()->json(['success' => true, 'data' => ['id' => $createdIds[0], 'createdIds' => $createdIds, 'createdCount' => count($createdIds), 'status' => 'CONFIRMED']], 201);
     }
 
     public function update(Request $request, string $appointmentId): JsonResponse
@@ -296,6 +318,7 @@ class CalendarController extends Controller
             'isEmergency' => ['nullable', 'boolean'],
             'isOffsite' => ['nullable', 'boolean'],
             'isNoSaleRequired' => ['nullable', 'boolean'],
+            'repeatScope' => ['nullable', 'in:THIS_ONLY,THIS_AND_FOLLOWING,ALL'],
             'services' => ['nullable', 'array', 'min:1'],
             'services.*.serviceId' => ['required_with:services', 'uuid'],
             'services.*.staffId' => ['nullable', 'uuid'],
@@ -310,7 +333,8 @@ class CalendarController extends Controller
                 ->firstOrFail();
         }
 
-        DB::transaction(function () use ($ctx, $appt, $validated, $request) {
+        $updatedCount = 1;
+        DB::transaction(function () use ($ctx, $appt, $validated, $request, &$updatedCount) {
             $update = [
                 'facility_id' => array_key_exists('facilityId', $validated) ? $validated['facilityId'] : $appt->facility_id,
                 'staff_id' => array_key_exists('staffId', $validated) ? $validated['staffId'] : $appt->staff_id,
@@ -414,15 +438,76 @@ class CalendarController extends Controller
             }
 
             DB::table('appointments')->where('id', $appt->id)->update($update);
+
+            $repeatScope = $validated['repeatScope'] ?? 'THIS_ONLY';
+            if (! empty($appt->repeat_group_id) && $repeatScope !== 'THIS_ONLY') {
+                $newStart = Carbon::parse($validated['startAt']);
+                $newEnd = Carbon::parse($validated['endAt']);
+                $startDeltaSec = $newStart->getTimestamp() - Carbon::parse($appt->start_at)->getTimestamp();
+                $durationSec = max(900, $newEnd->getTimestamp() - $newStart->getTimestamp());
+
+                $siblings = DB::table('appointments')
+                    ->where('tenant_id', $ctx['tenantId'])
+                    ->where('repeat_group_id', $appt->repeat_group_id)
+                    ->where('id', '!=', $appt->id)
+                    ->whereNull('deleted_at')
+                    ->whereNotIn('status', ['COMPLETED', 'CANCELLED'])
+                    ->when($repeatScope === 'THIS_AND_FOLLOWING', fn ($q) => $q->where('start_at', '>=', $appt->start_at))
+                    ->get();
+
+                foreach ($siblings as $sib) {
+                    $sibStart = Carbon::parse($sib->start_at)->addSeconds($startDeltaSec);
+                    $sibEnd = $sibStart->copy()->addSeconds($durationSec);
+                    $sibUpdate = [
+                        'location_id' => $update['location_id'] ?? $sib->location_id,
+                        'facility_id' => $update['facility_id'],
+                        'staff_id' => $update['staff_id'],
+                        'start_at' => $sibStart,
+                        'end_at' => $sibEnd,
+                        'notes' => $update['notes'],
+                        'updated_at' => now(),
+                    ];
+                    foreach (['lead_doctor_id', 'visit_reason', 'is_walk_in', 'is_emergency', 'is_offsite', 'is_no_sale_required'] as $f) {
+                        if (array_key_exists($f, $update)) {
+                            $sibUpdate[$f] = $update[$f];
+                        }
+                    }
+                    if (! empty($update['service_id'])) {
+                        $sibUpdate['service_id'] = $update['service_id'];
+                    }
+
+                    DB::table('appointments')->where('id', $sib->id)->update($sibUpdate);
+
+                    if (! empty($validated['services'])) {
+                        DB::table('appointment_services')->where('appointment_id', $sib->id)->delete();
+                        foreach ($validated['services'] as $idx => $line) {
+                            $svc = DB::table('services')->where('id', $line['serviceId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
+                            DB::table('appointment_services')->insert([
+                                'id' => (string) Str::uuid(),
+                                'tenant_id' => $ctx['tenantId'],
+                                'appointment_id' => $sib->id,
+                                'service_id' => $svc->id,
+                                'staff_id' => $line['staffId'] ?? $sibUpdate['staff_id'] ?? null,
+                                'duration_minutes' => (int) ($line['durationMinutes'] ?? $svc->duration_minutes ?? 30),
+                                'unit_price' => isset($line['unitPrice']) ? (float) $line['unitPrice'] : (float) $svc->base_price,
+                                'created_at' => now()->addSeconds($idx),
+                            ]);
+                        }
+                    }
+                    $updatedCount++;
+                }
+            }
+
             AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'CAL', 'appointments', $appt->id, 'APPOINTMENT_UPDATED', [
                 'serviceId' => $appt->service_id,
                 'subAccountId' => $appt->sub_account_id,
                 'startAt' => (string) $appt->start_at,
                 'queueStage' => $appt->queue_stage,
+                'repeatScope' => $repeatScope,
             ], $update, $request);
         });
 
-        return response()->json(['success' => true, 'data' => ['id' => $appointmentId]]);
+        return response()->json(['success' => true, 'data' => ['id' => $appointmentId, 'updatedCount' => $updatedCount]]);
     }
 
     public function destroy(Request $request, string $appointmentId): JsonResponse
@@ -523,6 +608,8 @@ class CalendarController extends Controller
             'locationId' => ['required', 'uuid'],
             'customerId' => ['required', 'uuid'],
             'subAccountId' => ['nullable', 'uuid'],
+            'subAccountIds' => ['nullable', 'array', 'min:1', 'max:20'],
+            'subAccountIds.*' => ['uuid'],
             'serviceId' => ['required', 'uuid'],
             'preferredDate' => ['required', 'date'],
             'notes' => ['nullable', 'string'],
@@ -1301,6 +1388,8 @@ class CalendarController extends Controller
                     'inpatientTreatment' => $r->inpatient_treatment,
                     'diagnosisText' => $r->diagnosis_text ?? null,
                     'visitReason' => $r->visit_reason ?? null,
+                    'repeatGroupId' => $r->repeat_group_id ?? null,
+                    'repeatRule' => $r->repeat_rule_json ? json_decode($r->repeat_rule_json, true) : null,
                     'isPendingDoctorDecision' => (bool) ($r->is_pending_doctor_decision ?? false),
                     'notes' => $r->notes,
                 ];
@@ -1987,6 +2076,8 @@ class CalendarController extends Controller
                     'cageBilledThroughDate' => $appt->cage_billed_through_date ?? null,
                     'diagnosisText' => $appt->diagnosis_text ?? null,
                     'visitReason' => $appt->visit_reason ?? null,
+                    'repeatGroupId' => $appt->repeat_group_id ?? null,
+                    'repeatRule' => $appt->repeat_rule_json ? json_decode($appt->repeat_rule_json, true) : null,
                     'isPendingDoctorDecision' => (bool) ($appt->is_pending_doctor_decision ?? false),
                     'overdueInvoicesCount' => $overdueCount,
                     'linkedInvoiceId' => $linkedInvoice?->id,

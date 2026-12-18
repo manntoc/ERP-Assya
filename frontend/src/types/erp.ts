@@ -122,6 +122,8 @@ export interface AppointmentItem {
   isOffsite?: boolean;
   isNoSaleRequired?: boolean;
   visitReason?: string | null;
+  repeatGroupId?: string | null;
+  repeatRule?: { period?: string; occurrences?: number; index?: number } | null;
   status:
     | 'DRAFT'
     | 'PENDING'

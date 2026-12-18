@@ -9,6 +9,8 @@ interface ServicesViewProps {
   services: ServiceItem[];
   locations: LocationItem[];
   liveConnected: boolean;
+  quickAction?: 'CREATE_SERVICE' | null;
+  onClearQuickAction?: () => void;
   onCreate: (payload: Omit<ServiceItem, 'id' | 'categoryName'>) => Promise<void>;
   onUpdate: (id: string, payload: Omit<ServiceItem, 'id' | 'categoryName'>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -31,7 +33,7 @@ const EMPTY_FORM: Omit<ServiceItem, 'id' | 'categoryName'> = {
   code: '', name: '', categoryId: null, policyId: null, serviceType: 'SERVICE', colorHex: '#0F766E', durationMinutes: 30, bufferBeforeMinutes: 5, bufferAfterMinutes: 10, maxCapacity: 1, basePrice: 150000, status: 'ACTIVE',
 };
 
-export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations, liveConnected, onCreate, onUpdate, onDelete }) => {
+export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations, liveConnected, quickAction, onClearQuickAction, onCreate, onUpdate, onDelete }) => {
   const [tab, setTab] = useState<SvcTab>('services');
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -101,6 +103,16 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  useEffect(() => {
+    if (quickAction === 'CREATE_SERVICE') {
+      setTab('services');
+      setEditing(null);
+      setForm(EMPTY_FORM);
+      setModalOpen(true);
+      onClearQuickAction?.();
+    }
+  }, [quickAction]);
 
   const handleSaveService = async (e: React.FormEvent) => {
     e.preventDefault();

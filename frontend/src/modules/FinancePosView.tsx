@@ -13,6 +13,8 @@ interface FinancePosViewProps {
   locations: LocationItem[];
   liveConnected: boolean;
   clinicBranding?: ClinicBranding;
+  quickAction?: 'CREATE_INVOICE' | null;
+  onClearQuickAction?: () => void;
   onRefresh: () => Promise<void>;
   onCreateInvoice: (payload: { customerId: string; subAccountId?: string | null; discountId?: string | null; taxRateId?: string | null; staffId?: string | null; notes?: string; items: Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; quantity: number }> }) => Promise<void>;
   onDeleteInvoice: (invoiceId: string) => Promise<void>;
@@ -37,7 +39,7 @@ interface CommissionLedgerRow { id: string; commissionType: string; staffName: s
 interface RefundRow { id: string; refundNo: string; customerName: string; locationName: string; creditNoteNo: string | null; refundType: string; refundMethod: string; amount: number; refundedAt: string; notes: string | null; }
 
 export const FinancePosView: React.FC<FinancePosViewProps> = ({
-  invoices, customers, services, products, locations, liveConnected, clinicBranding, onRefresh, onCreateInvoice, onDeleteInvoice, onPayInvoice,
+  invoices, customers, services, products, locations, liveConnected, clinicBranding, quickAction, onClearQuickAction, onRefresh, onCreateInvoice, onDeleteInvoice, onPayInvoice,
 }) => {
   const [tab, setTab] = useState<FinTab>('invoices');
   const [selectedId, setSelectedId] = useState<string | null>(invoices[0]?.id ?? null);
@@ -113,6 +115,14 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  useEffect(() => {
+    if (quickAction === 'CREATE_INVOICE') {
+      setTab('invoices');
+      setModalOpen(true);
+      onClearQuickAction?.();
+    }
+  }, [quickAction]);
 
   const selected = invoices.find((i) => i.id === selectedId) ?? invoices[0] ?? null;
 

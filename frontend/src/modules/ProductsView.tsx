@@ -42,6 +42,8 @@ interface ProductsViewProps {
   liveConnected: boolean;
   routeState?: ParsedRoute;
   clinicBranding?: ClinicBranding;
+  quickAction?: 'CREATE_PRODUCT' | null;
+  onClearQuickAction?: () => void;
   onRefresh: () => Promise<void>;
   onCreate: (payload: Record<string, unknown>) => Promise<void>;
   onUpdate: (id: string, payload: Record<string, unknown>) => Promise<void>;
@@ -151,7 +153,7 @@ const emptyProductForm = (locationId: string) => ({
   status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
 });
 
-export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations, customers, staffList, liveConnected, routeState, clinicBranding, onRefresh, onCreate, onUpdate, onDelete }) => {
+export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations, customers, staffList, liveConnected, routeState, clinicBranding, quickAction, onClearQuickAction, onRefresh, onCreate, onUpdate, onDelete }) => {
   const [tab, setTab] = useState<ProdTab>(() => (routeState?.subTab as ProdTab) || 'catalog');
   const [search, setSearch] = useState('');
   const [showFilter, setShowFilter] = useState(false);
@@ -369,6 +371,14 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  useEffect(() => {
+    if (quickAction === 'CREATE_PRODUCT') {
+      setTab('catalog');
+      openCreateProduct();
+      onClearQuickAction?.();
+    }
+  }, [quickAction]);
 
   useEffect(() => {
     if (selectedProductId && liveConnected) {

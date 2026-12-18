@@ -2,11 +2,14 @@
 
 namespace App\Domains\CRM\Controllers;
 
+use App\Domains\CRM\Services\CustomerCardOcrService;
 use App\Domains\IAM\Services\AuditLogger;
+use App\Domains\INT\Services\MediaStorageService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class CustomerController extends Controller
@@ -479,6 +482,90 @@ class CustomerController extends Controller
         return response()->json(['success' => true, 'data' => ['balanceAmount' => $newBal]], 201);
     }
 
+    public function scanCard(Request $request, CustomerCardOcrService $ocr, MediaStorageService $storage): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'rawText' => ['nullable', 'string', 'max:15000'],
+            'image' => ['nullable', 'file', 'max:10240'],
+        ]);
+
+        $rawText = (string) ($validated['rawText'] ?? '');
+        $cardPhotoUrl = null;
+        if ($request->hasFile('image')) {
+            try {
+                $stored = $storage->storeUploadedFile($request->file('image'), $ctx['tenantId'], 'customer-cards');
+                $cardPhotoUrl = $stored['url'];
+            } catch (\Throwable $e) {
+                return response()->json([
+                    'success' => false,
+                    'error' => ['code' => 'CARD_UPLOAD_FAILED', 'message' => $e->getMessage()],
+                ], 502);
+            }
+        }
+
+        $parsed = $ocr->parseCardText($rawText);
+        $duplicates = $ocr->findDuplicateCandidates(
+            $ctx['tenantId'],
+            $parsed['idNumber'],
+            $parsed['phone'],
+            $parsed['email'],
+            $parsed['firstName'],
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'parsed' => $parsed,
+                'cardPhotoUrl' => $cardPhotoUrl,
+                'duplicateCandidates' => $duplicates,
+            ],
+        ]);
+    }
+
+    public function mergePreview(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'sourceId' => ['required', 'uuid'],
+            'targetId' => ['required', 'uuid', 'different:sourceId'],
+        ]);
+
+        $buildSummary = function (string $id) use ($ctx) {
+            $c = DB::table('customers')->where('id', $id)->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+            $phone = DB::table('customer_contacts')->where('customer_id', $id)->where('contact_type', 'PHONE')->value('contact_value') ?? '-';
+            $email = DB::table('customer_contacts')->where('customer_id', $id)->where('contact_type', 'EMAIL')->value('contact_value') ?? '-';
+            $addr = DB::table('customer_addresses')->where('customer_id', $id)->first();
+            $balance = (float) (DB::table('customer_credit_balances')->where('customer_id', $id)->value('balance_amount') ?? 0);
+
+            return [
+                'id' => $c->id,
+                'recordNumber' => $c->record_number,
+                'fullName' => trim("{$c->first_name} {$c->last_name}"),
+                'firstName' => $c->first_name,
+                'lastName' => $c->last_name,
+                'idType' => $c->id_type,
+                'idNumber' => $c->id_number,
+                'phone' => $phone,
+                'email' => $email,
+                'addressText' => $addr ? trim(implode(', ', array_filter([$addr->street_line, $addr->city, $addr->province]))) : '-',
+                'creditBalance' => $balance,
+                'subAccountsCount' => DB::table('customer_sub_accounts')->where('customer_id', $id)->whereNull('deleted_at')->count(),
+                'appointmentsCount' => DB::table('appointments')->where('customer_id', $id)->whereNull('deleted_at')->count(),
+                'invoicesCount' => DB::table('sales_invoices')->where('customer_id', $id)->whereNull('deleted_at')->count(),
+                'packagesCount' => Schema::hasTable('customer_packages') ? DB::table('customer_packages')->where('customer_id', $id)->count() : 0,
+            ];
+        };
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'source' => $buildSummary($validated['sourceId']),
+                'target' => $buildSummary($validated['targetId']),
+            ],
+        ]);
+    }
+
     public function merge(Request $request): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
@@ -488,17 +575,99 @@ class CustomerController extends Controller
             'resolutionStrategy' => ['required', 'array'],
         ]);
 
-        DB::transaction(function () use ($ctx, $validated, $request) {
-            $source = DB::table('customers')->where('id', $validated['sourceCustomerId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
-            $target = DB::table('customers')->where('id', $validated['targetCustomerId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
+        $summary = [];
+        DB::transaction(function () use ($ctx, $validated, $request, &$summary) {
+            $source = DB::table('customers')->where('id', $validated['sourceCustomerId'])->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+            $target = DB::table('customers')->where('id', $validated['targetCustomerId'])->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
 
-            DB::table('customer_sub_accounts')->where('tenant_id', $ctx['tenantId'])->where('customer_id', $source->id)->update(['customer_id' => $target->id, 'updated_at' => now()]);
-            DB::table('appointments')->where('tenant_id', $ctx['tenantId'])->where('customer_id', $source->id)->update(['customer_id' => $target->id, 'updated_at' => now()]);
-            DB::table('sales_invoices')->where('tenant_id', $ctx['tenantId'])->where('customer_id', $source->id)->update(['customer_id' => $target->id, 'updated_at' => now()]);
+            $strategy = $validated['resolutionStrategy'];
+            $profileUpdate = ['updated_at' => now()];
 
-            $srcBal = DB::table('customer_credit_balances')->where('customer_id', $source->id)->value('balance_amount') ?? 0;
+            $useSourceProfile = ($strategy['profile'] ?? null) === 'USE_SOURCE';
+            foreach ([
+                'first_name' => 'firstName',
+                'last_name' => 'lastName',
+                'id_type' => 'idType',
+                'id_number' => 'idNumber',
+                'occupation' => 'occupation',
+                'religion' => 'religion',
+                'marital_status' => 'maritalStatus',
+            ] as $col => $key) {
+                $pref = $strategy[$key] ?? ($useSourceProfile ? 'USE_SOURCE' : 'FILL_MISSING');
+                if ($pref === 'USE_SOURCE' && ! empty($source->{$col})) {
+                    $profileUpdate[$col] = $source->{$col};
+                } elseif (empty($target->{$col}) && ! empty($source->{$col}) && $pref !== 'KEEP_TARGET') {
+                    $profileUpdate[$col] = $source->{$col};
+                }
+            }
+            if (($target->gender === 'UNSPECIFIED' || empty($target->gender)) && ! empty($source->gender) && $source->gender !== 'UNSPECIFIED') {
+                $profileUpdate['gender'] = $source->gender;
+            }
+            if (! empty($source->notes) && empty($target->notes)) {
+                $profileUpdate['notes'] = $source->notes;
+            } elseif (! empty($source->notes) && ! empty($target->notes) && $source->notes !== $target->notes) {
+                $profileUpdate['notes'] = trim($target->notes . "\n[Dari Gabung {$source->record_number}]: " . $source->notes);
+            }
+            DB::table('customers')->where('id', $target->id)->update($profileUpdate);
+
+            $movedSubAccounts = DB::table('customer_sub_accounts')->where('tenant_id', $ctx['tenantId'])->where('customer_id', $source->id)->update(['customer_id' => $target->id, 'updated_at' => now()]);
+            $movedAppointments = DB::table('appointments')->where('tenant_id', $ctx['tenantId'])->where('customer_id', $source->id)->update(['customer_id' => $target->id, 'updated_at' => now()]);
+            $movedInvoices = DB::table('sales_invoices')->where('tenant_id', $ctx['tenantId'])->where('customer_id', $source->id)->update(['customer_id' => $target->id, 'updated_at' => now()]);
+
+            // Reassign all other customer-linked domain tables safely
+            foreach ([
+                'appointment_waitlist',
+                'queue_tokens',
+                'patient_clinical_notes',
+                'prescription_records',
+                'message_threads',
+                'sales_payments',
+                'sales_credit_notes',
+                'sales_refunds',
+                'customer_reminders',
+                'customer_field_values',
+                'customer_service_subscriptions',
+                'customer_packages',
+                'booking_letters',
+                'patient_vaccinations',
+                'patient_medical_attachments',
+                'inpatient_discharge_summaries',
+                'reminder_dispatch_logs',
+            ] as $tbl) {
+                if (Schema::hasTable($tbl) && Schema::hasColumn($tbl, 'customer_id')) {
+                    DB::table($tbl)->where('customer_id', $source->id)->update(['customer_id' => $target->id]);
+                }
+            }
+
+            // Copy non-duplicate contacts & fallback address to target
+            $existingValues = DB::table('customer_contacts')
+                ->where('customer_id', $target->id)
+                ->pluck('contact_value')
+                ->map(fn ($v) => strtolower((string) $v))
+                ->all();
+            $srcContacts = DB::table('customer_contacts')->where('customer_id', $source->id)->get();
+            foreach ($srcContacts as $sc) {
+                if (! in_array(strtolower((string) $sc->contact_value), $existingValues, true)) {
+                    $hasSameType = DB::table('customer_contacts')
+                        ->where('customer_id', $target->id)
+                        ->where('contact_type', $sc->contact_type)
+                        ->exists();
+                    DB::table('customer_contacts')->where('id', $sc->id)->update([
+                        'customer_id' => $target->id,
+                        'is_primary' => ! $hasSameType,
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
+
+            $targetHasAddr = DB::table('customer_addresses')->where('customer_id', $target->id)->exists();
+            if (! $targetHasAddr) {
+                DB::table('customer_addresses')->where('customer_id', $source->id)->update(['customer_id' => $target->id, 'updated_at' => now()]);
+            }
+
+            $srcBal = (float) (DB::table('customer_credit_balances')->where('customer_id', $source->id)->value('balance_amount') ?? 0);
             if ($srcBal > 0) {
-                $tgtBal = DB::table('customer_credit_balances')->where('customer_id', $target->id)->value('balance_amount') ?? 0;
+                $tgtBal = (float) (DB::table('customer_credit_balances')->where('customer_id', $target->id)->value('balance_amount') ?? 0);
                 $newBal = $tgtBal + $srcBal;
                 DB::table('customer_credit_balances')->updateOrInsert(
                     ['customer_id' => $target->id],
@@ -519,7 +688,12 @@ class CustomerController extends Controller
                 ]);
             }
 
-            DB::table('customers')->where('id', $source->id)->update(['status' => 'MERGED', 'merged_into_customer_id' => $target->id, 'deleted_at' => now(), 'updated_at' => now()]);
+            DB::table('customers')->where('id', $source->id)->update([
+                'status' => 'MERGED',
+                'merged_into_customer_id' => $target->id,
+                'deleted_at' => now(),
+                'updated_at' => now(),
+            ]);
             $mergeLogId = (string) Str::uuid();
             DB::table('customer_merge_logs')->insert([
                 'id' => $mergeLogId,
@@ -533,9 +707,16 @@ class CustomerController extends Controller
             ]);
 
             AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'CRM', 'customer_merge_logs', $mergeLogId, 'MERGE', (array) $source, ['mergedInto' => $target->id], $request);
+
+            $summary = [
+                'movedSubAccounts' => $movedSubAccounts,
+                'movedAppointments' => $movedAppointments,
+                'movedInvoices' => $movedInvoices,
+                'transferredCredit' => $srcBal,
+            ];
         });
 
-        return response()->json(['success' => true, 'data' => ['merged' => true]]);
+        return response()->json(['success' => true, 'data' => ['merged' => true, 'summary' => $summary]]);
     }
 
     // --- SELF-REGISTRATION CONFIG & PUBLIC PORTAL ---

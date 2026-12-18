@@ -70,6 +70,8 @@ interface CalendarViewProps {
   currentStaffName?: string;
   routeState?: ParsedRoute;
   clinicBranding?: ClinicBranding;
+  quickAction?: 'CREATE_BOOKING' | null;
+  onClearQuickAction?: () => void;
   onCreateAppointment: (payload: { facilityId?: string | null; customerId: string; subAccountId?: string | null; serviceId: string; staffId?: string | null; startAt: string; endAt: string; notes: string }) => Promise<void>;
   onUpdateAppointment: (appointmentId: string, payload: { facilityId?: string | null; staffId?: string | null; startAt: string; endAt: string; notes: string }) => Promise<void>;
   onDeleteAppointment: (appointmentId: string) => Promise<void>;
@@ -128,6 +130,8 @@ interface PatientQueueRow {
   inpatientTreatment: string | null;
   diagnosisText?: string | null;
   visitReason?: string | null;
+  repeatGroupId?: string | null;
+  repeatRule?: { period?: string; occurrences?: number; index?: number } | null;
   notes: string | null;
 }
 
@@ -162,6 +166,8 @@ interface BookingOverviewData {
     isOffsite: boolean;
     isPendingDoctorDecision: boolean;
     visitReason: string | null;
+    repeatGroupId?: string | null;
+    repeatRule?: { period?: string; occurrences?: number; index?: number } | null;
     diagnosisText: string | null;
     notes: string | null;
     frontDeskInstructions: string | null;
@@ -215,7 +221,7 @@ const formatMinutesSince = (iso?: string | null) => {
 };
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
-  appointments, customers, services, products = [], staffList, locations, liveConnected, restrictToOwnBookings, currentStaffId = null, currentStaffName = '', routeState, clinicBranding, onCreateAppointment, onUpdateAppointment, onDeleteAppointment, onStatusChange, onRefresh, onOpenFinance,
+  appointments, customers, services, products = [], staffList, locations, liveConnected, restrictToOwnBookings, currentStaffId = null, currentStaffName = '', routeState, clinicBranding, quickAction, onClearQuickAction, onCreateAppointment, onUpdateAppointment, onDeleteAppointment, onStatusChange, onRefresh, onOpenFinance,
 }) => {
   const VALID_LANES: QueueLane[] = ['ONLINE', 'SCHEDULED', 'ARRIVED', 'STARTED', 'DISPENSE', 'PAYMENT', 'DONE', 'INPATIENT'];
   const [tab, setTab] = useState<CalTab>(() => (routeState?.subTab as CalTab) || 'schedule');
@@ -231,6 +237,21 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [editingAppt, setEditingAppt] = useState<AppointmentItem | null>(null);
   const [customerId, setCustomerId] = useState(customers[0]?.id ?? '');
   const [subAccountId, setSubAccountId] = useState('');
+  const [selectedSubAccountIds, setSelectedSubAccountIds] = useState<string[]>(() => {
+    const first = customers[0]?.subAccounts[0]?.id;
+    return first ? [first] : [];
+  });
+  const [showInlinePetAdd, setShowInlinePetAdd] = useState(false);
+  const [inlinePetName, setInlinePetName] = useState('');
+  const [inlinePetSpecies, setInlinePetSpecies] = useState('Kucing');
+  const [followUpPicker, setFollowUpPicker] = useState<{
+    customerId: string;
+    customerName: string;
+    subAccountId: string | null;
+    patientName: string | null;
+    serviceId?: string;
+    staffId?: string | null;
+  } | null>(null);
   const [serviceId, setServiceId] = useState(services[0]?.id ?? '');
   const [staffId, setStaffId] = useState(staffList[0]?.id ?? '');
   const [facilityId, setFacilityId] = useState('');
@@ -448,19 +469,60 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }
   }, [routeState, liveConnected]);
 
-  const openFollowUpBooking = (custId: string, subId: string | null, svcId?: string, stfId?: string | null) => {
+  const openNewBookingModal = (opts?: {
+    custId?: string;
+    subIds?: string[];
+    svcId?: string;
+    stfId?: string;
+    startLocalStr?: string;
+    reason?: string;
+    walkIn?: boolean;
+    noteText?: string;
+  }) => {
+    const cid = opts?.custId || customers[0]?.id || '';
+    const cust = customers.find((c) => c.id === cid);
+    const defaultSubs = cust?.subAccounts[0]?.id ? [cust.subAccounts[0].id] : [];
+    const chosenSubs = opts?.subIds ?? defaultSubs;
     setEditingAppt(null);
     setFormError(null);
-    setCustomerId(custId);
-    setSubAccountId(subId ?? '');
-    if (svcId) setServiceId(svcId);
-    if (stfId) setStaffId(stfId);
-    const nextWeek = new Date(Date.now() + 7 * 86400 * 1000);
-    setStartLocal(new Date(nextWeek.getTime() - nextWeek.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
-    setVisitReason('Kontrol / Booking-lanjutan');
+    setCustomerId(cid);
+    setSelectedSubAccountIds(chosenSubs);
+    setSubAccountId(chosenSubs[0] ?? '');
+    setServiceId(opts?.svcId || services[0]?.id || '');
+    setStaffId(opts?.stfId || staffList[0]?.id || '');
+    setFacilityId('');
+    if (opts?.startLocalStr) setStartLocal(opts.startLocalStr);
+    setVisitReason(opts?.reason ?? '');
     setRepeatPeriod('NONE');
-    setNotes('Booking lanjutan dari kunjungan sebelumnya');
+    setIsWalkInFlag(opts?.walkIn ?? false);
+    setIsEmergencyFlag(false);
+    setShowInlinePetAdd(false);
+    setNotes(opts?.noteText ?? '');
     setModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (quickAction === 'CREATE_BOOKING') {
+      openNewBookingModal({ walkIn: tab === 'patientQueue' });
+      onClearQuickAction?.();
+    }
+  }, [quickAction]);
+
+  const openFollowUpBooking = (custId: string, subId: string | null, svcId?: string, stfId?: string | null) => {
+    const cust = customers.find((c) => c.id === custId);
+    const pet = cust?.subAccounts.find((s) => s.id === subId);
+    setFollowUpPicker({
+      customerId: custId,
+      customerName: cust?.fullName || 'Klien',
+      subAccountId: subId,
+      patientName: pet?.name || null,
+      serviceId: svcId,
+      staffId: stfId,
+    });
+    setOverviewData(null);
+    setTab('schedule');
+    setDisplayStyle('GRID');
+    setHashRoute('/Calendar');
   };
 
   const handleCreateInvoiceFromBooking = async (appointmentId: string, locationId: string, customerIdVal: string, subAccountIdVal: string | null) => {
@@ -554,6 +616,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       isOffsite: appt.isOffsite ?? false,
       isNoSaleRequired: appt.isNoSaleRequired ?? false,
       visitReason: appt.visitReason ?? null,
+      repeatGroupId: appt.repeatGroupId ?? null,
+      repeatRule: appt.repeatRule ?? null,
       notes: appt.notes,
     });
   };
@@ -577,6 +641,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       isOffsite: row.isOffsite,
       isNoSaleRequired: row.isNoSaleRequired,
       visitReason: row.visitReason ?? null,
+      repeatGroupId: row.repeatGroupId ?? null,
+      repeatRule: row.repeatRule ?? null,
       notes: row.notes,
     });
   };
@@ -590,12 +656,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     try {
       if (editingAppt) {
         await onUpdateAppointment(editingAppt.id, { facilityId: facilityId || null, staffId: staffId || null, startAt: start.toISOString(), endAt: end.toISOString(), notes });
-      } else if (liveConnected && (repeatPeriod !== 'NONE' || visitReason || isWalkInFlag || isEmergencyFlag)) {
+      } else if (liveConnected && (selectedSubAccountIds.length > 1 || repeatPeriod !== 'NONE' || visitReason || isWalkInFlag || isEmergencyFlag)) {
         await api.post('/appointments', {
           locationId: locations[0]?.id,
           facilityId: facilityId || null,
           customerId,
-          subAccountId: subAccountId || null,
+          subAccountId: selectedSubAccountIds[0] || subAccountId || null,
+          subAccountIds: selectedSubAccountIds.length > 0 ? selectedSubAccountIds : undefined,
           serviceId,
           staffId: staffId || null,
           startAt: start.toISOString(),
@@ -610,7 +677,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         await loadPatientQueue();
         if (onRefresh) await onRefresh();
       } else {
-        await onCreateAppointment({ facilityId: facilityId || null, customerId, subAccountId: subAccountId || null, serviceId, staffId: staffId || null, startAt: start.toISOString(), endAt: end.toISOString(), notes });
+        await onCreateAppointment({ facilityId: facilityId || null, customerId, subAccountId: selectedSubAccountIds[0] || subAccountId || null, serviceId, staffId: staffId || null, startAt: start.toISOString(), endAt: end.toISOString(), notes });
       }
       setEditingAppt(null);
       setModalOpen(false);
@@ -653,6 +720,39 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       {/* TAB 1: JADWAL KALENDER */}
       {tab === 'schedule' && (
         <div className="space-y-4">
+          {followUpPicker && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-300 bg-blue-50 px-4 py-3 text-xs text-blue-950">
+              <div>
+                <strong>Mode Booking-lanjutan:</strong> Pilih tanggal &amp; klik slot jam kosong di Kalender untuk{' '}
+                <strong>{followUpPicker.customerName}</strong>
+                {followUpPicker.patientName ? ` (${followUpPicker.patientName})` : ''}.
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextWeek = new Date(Date.now() + 7 * 86400 * 1000);
+                    openNewBookingModal({
+                      custId: followUpPicker.customerId,
+                      subIds: followUpPicker.subAccountId ? [followUpPicker.subAccountId] : [],
+                      svcId: followUpPicker.serviceId,
+                      stfId: followUpPicker.staffId ?? undefined,
+                      startLocalStr: new Date(nextWeek.getTime() - nextWeek.getTimezoneOffset() * 60000).toISOString().slice(0, 16),
+                      reason: 'Kontrol / Booking-lanjutan',
+                      noteText: 'Booking lanjutan dari kunjungan sebelumnya',
+                    });
+                    setFollowUpPicker(null);
+                  }}
+                  className="rounded-xl bg-blue-700 px-3 py-1.5 font-semibold text-white hover:bg-blue-800"
+                >
+                  Atau Buka Form (+7 Hari)
+                </button>
+                <button type="button" onClick={() => setFollowUpPicker(null)} className="rounded-xl border border-blue-300 bg-white p-1.5 text-blue-800 hover:bg-blue-100" title="Tutup Mode Booking-lanjutan">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-3.5" style={{ borderColor: 'var(--border-default)' }}>
             <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
               <div className="inline-flex rounded-xl border p-0.5" style={{ borderColor: 'var(--border-default)' }}>
@@ -680,7 +780,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} /> Tampilkan Dibatalkan</label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={showSweetpewOnly} onChange={(e) => setShowSweetpewOnly(e.target.checked)} /> Filter Sweetpew</label>
             </div>
-            <button type="button" onClick={() => { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(staffList[0]?.id ?? ''); setFacilityId(''); setVisitReason(''); setRepeatPeriod('NONE'); setIsWalkInFlag(false); setIsEmergencyFlag(false); setNotes(''); setModalOpen(true); }} className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white" style={{ backgroundColor: 'var(--brand-primary)' }}>
+            <button type="button" onClick={() => openNewBookingModal({ walkIn: false })} className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white" style={{ backgroundColor: 'var(--brand-primary)' }}>
               <Plus className="h-3.5 w-3.5" /> Buat Booking
             </button>
           </div>
@@ -706,7 +806,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             return a.staffId === st.id && d.toISOString().slice(0, 10) === selectedDate && d.getHours() === hour;
                           });
                           return (
-                            <td key={st.id} onClick={() => { if (slotItems.length === 0) { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(st.id); setStartLocal(`${selectedDate}T${hh}:00`); setNotes(''); setRepeatPeriod('NONE'); setModalOpen(true); } }} className="border-l p-1.5 align-top cursor-pointer hover:bg-teal-50/40" style={{ borderColor: 'var(--border-default)' }}>
+                            <td
+                              key={st.id}
+                              onClick={() => {
+                                if (slotItems.length === 0) {
+                                  if (followUpPicker) {
+                                    openNewBookingModal({
+                                      custId: followUpPicker.customerId,
+                                      subIds: followUpPicker.subAccountId ? [followUpPicker.subAccountId] : [],
+                                      svcId: followUpPicker.serviceId,
+                                      stfId: st.id,
+                                      startLocalStr: `${selectedDate}T${hh}:00`,
+                                      reason: 'Kontrol / Booking-lanjutan',
+                                      noteText: 'Booking lanjutan dari kunjungan sebelumnya',
+                                    });
+                                    setFollowUpPicker(null);
+                                  } else {
+                                    openNewBookingModal({ stfId: st.id, startLocalStr: `${selectedDate}T${hh}:00` });
+                                  }
+                                }
+                              }}
+                              className="border-l p-1.5 align-top cursor-pointer hover:bg-teal-50/40"
+                              style={{ borderColor: 'var(--border-default)' }}
+                            >
                               {slotItems.map((ap) => (
                                 <div key={ap.id} onClick={(ev) => { ev.stopPropagation(); void openBookingOverview(ap.id); }} className="mb-1 flex items-start justify-between gap-1 rounded-lg border-l-4 bg-teal-50 px-2 py-1 text-[11px] hover:bg-teal-100" style={{ borderLeftColor: ap.serviceColor || '#0F766E' }}>
                                   <div className="min-w-0">
@@ -842,7 +964,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
               <input placeholder="Cari klien, pasien, atau servis..." value={pqSearch} onChange={(e) => setPqSearch(e.target.value)} className="w-full rounded-lg border pl-8 pr-3 py-1.5" />
             </div>
-            <button type="button" onClick={() => { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(staffList[0]?.id ?? ''); setFacilityId(''); setVisitReason(''); setRepeatPeriod('NONE'); setIsWalkInFlag(true); setIsEmergencyFlag(false); setNotes(''); setModalOpen(true); }} className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 font-semibold text-white">
+            <button type="button" onClick={() => openNewBookingModal({ walkIn: true })} className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 font-semibold text-white">
               <Plus className="h-3.5 w-3.5" /> Buat Booking
             </button>
           </div>
@@ -1114,8 +1236,95 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <div className="flex items-center justify-between"><h2 className="text-lg font-bold">{editingAppt ? 'Reschedule / Edit Booking' : 'Buat Booking Baru'}</h2><button type="button" onClick={() => setModalOpen(false)}><X className="h-4 w-4" /></button></div>
             {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-700">{formError}</div>}
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <select disabled={Boolean(editingAppt)} value={customerId} onChange={(e) => { setCustomerId(e.target.value); setSubAccountId(customers.find((x) => x.id === e.target.value)?.subAccounts[0]?.id ?? ''); }} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}</select>
-              <select disabled={Boolean(editingAppt)} value={subAccountId} onChange={(e) => setSubAccountId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100"><option value="">-- Pasien --</option>{selectedCustomer?.subAccounts.map((sa) => <option key={sa.id} value={sa.id}>{sa.name}</option>)}</select>
+              <select
+                disabled={Boolean(editingAppt)}
+                value={customerId}
+                onChange={(e) => {
+                  const cid = e.target.value;
+                  const firstSub = customers.find((x) => x.id === cid)?.subAccounts[0]?.id;
+                  setCustomerId(cid);
+                  setSelectedSubAccountIds(firstSub ? [firstSub] : []);
+                  setSubAccountId(firstSub ?? '');
+                }}
+                className="col-span-2 rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100"
+              >
+                {customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
+              </select>
+
+              {!editingAppt && (
+                <div className="col-span-2 rounded-xl border bg-slate-50 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700">Sub Akun / Pasien (Bisa Pilih Lebih Dari 1 Hewan)</span>
+                    <div className="flex items-center gap-2">
+                      {(selectedCustomer?.subAccounts.length ?? 0) > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const allIds = selectedCustomer?.subAccounts.map((sa) => sa.id) ?? [];
+                            setSelectedSubAccountIds((prev) => (prev.length === allIds.length ? [] : allIds));
+                          }}
+                          className="text-[11px] font-semibold text-teal-700 hover:underline"
+                        >
+                          {selectedSubAccountIds.length === (selectedCustomer?.subAccounts.length ?? 0) ? 'Kosongkan' : 'Pilih Semua'}
+                        </button>
+                      )}
+                      {liveConnected && (
+                        <button type="button" onClick={() => setShowInlinePetAdd((p) => !p)} className="rounded bg-white border px-2 py-0.5 text-[11px] font-semibold text-teal-700">
+                          + Buat Sub Akun Baru
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(selectedCustomer?.subAccounts ?? []).map((sa) => {
+                      const checked = selectedSubAccountIds.includes(sa.id);
+                      return (
+                        <label key={sa.id} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 cursor-pointer font-semibold ${checked ? 'border-teal-600 bg-teal-50 text-teal-900' : 'bg-white text-slate-700'}`}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setSelectedSubAccountIds((prev) => (prev.includes(sa.id) ? prev.filter((x) => x !== sa.id) : [...prev, sa.id]));
+                            }}
+                          />
+                          {sa.name}{sa.species ? ` (${sa.species})` : ''}
+                        </label>
+                      );
+                    })}
+                    {(selectedCustomer?.subAccounts.length ?? 0) === 0 && (
+                      <span className="text-slate-400">Klien belum memiliki hewan terdaftar (akan dibuat sebagai booking umum).</span>
+                    )}
+                  </div>
+                  {showInlinePetAdd && (
+                    <div className="flex gap-1.5 pt-1">
+                      <input placeholder="Nama Hewan Baru *" value={inlinePetName} onChange={(e) => setInlinePetName(e.target.value)} className="flex-1 rounded-lg border bg-white px-2.5 py-1" />
+                      <select value={inlinePetSpecies} onChange={(e) => setInlinePetSpecies(e.target.value)} className="rounded-lg border bg-white px-2 py-1">
+                        <option value="Kucing">Kucing</option><option value="Anjing">Anjing</option><option value="Kelinci">Kelinci</option><option value="Lainnya">Lainnya</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!inlinePetName.trim() || !customerId) return;
+                          const createdSub = await api.post<{ id: string }>(`/customers/${customerId}/sub-accounts`, {
+                            name: inlinePetName.trim(),
+                            subjectKind: 'PET',
+                            species: inlinePetSpecies,
+                            breed: '',
+                          });
+                          setInlinePetName('');
+                          setShowInlinePetAdd(false);
+                          setSelectedSubAccountIds((prev) => [...prev, createdSub.id]);
+                          if (onRefresh) await onRefresh();
+                        }}
+                        className="rounded-lg bg-teal-700 px-3 py-1 font-semibold text-white"
+                      >
+                        Simpan Hewan
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <select disabled={Boolean(editingAppt)} value={serviceId} onChange={(e) => setServiceId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100">{services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
               <select value={staffId} onChange={(e) => setStaffId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">{staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}</select>
               <select value={facilityId} onChange={(e) => setFacilityId(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm"><option value="">-- Fasilitas / Ruangan / Kandang (Opsional) --</option>{renderGroupedFacilityOptions(true)}</select>
@@ -1204,6 +1413,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       isOffsite: overviewData.booking.isOffsite,
                       isNoSaleRequired: overviewData.booking.isNoSaleRequired,
                       visitReason: overviewData.booking.visitReason,
+                      repeatGroupId: overviewData.booking.repeatGroupId ?? null,
+                      repeatRule: overviewData.booking.repeatRule ?? null,
                       notes: overviewData.booking.notes,
                     })
                   }

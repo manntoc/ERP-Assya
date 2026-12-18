@@ -3029,4 +3029,124 @@ class AssyaErpWorkflowTest extends TestCase
             'subAccountId' => $petId,
         ])->assertOk()->assertJsonPath('data.subAccountId', $petId);
     }
+
+    public function test_customer_scan_card_ocr_and_full_merge(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $headers = ['Authorization' => "Bearer {$ownerToken}"];
+
+        // 1. Create an existing customer with phone + email + NIK so duplicate detection is also exercised
+        $targetId = $this->withHeaders($headers)->postJson('/api/v1/customers', [
+            'customerType' => 'INDIVIDUAL',
+            'firstName' => 'Budi',
+            'lastName' => 'Santoso',
+            'idType' => 'KTP',
+            'idNumber' => '3275011203900004',
+            'phone' => '081277788899',
+        ])->assertStatus(201)->json('data.id');
+
+        $sourceId = $this->withHeaders($headers)->postJson('/api/v1/customers', [
+            'customerType' => 'INDIVIDUAL',
+            'firstName' => 'Budi',
+            'lastName' => 'S.',
+            'phone' => '081277700011',
+            'email' => 'budi.dup@assya.test',
+            'notes' => 'Akun ganda saat walk-in',
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/customers/{$sourceId}/sub-accounts", [
+            'name' => 'Koko',
+            'subjectKind' => 'PET',
+            'species' => 'Anjing',
+        ])->assertStatus(201);
+
+        $this->withHeaders($headers)->postJson("/api/v1/customers/{$sourceId}/credit-topup", [
+            'amount' => 150000,
+            'notes' => 'Deposit akun duplikat',
+        ])->assertStatus(201);
+
+        $this->withHeaders($headers)->postJson("/api/v1/customers/{$sourceId}/reminders", [
+            'title' => 'Vaksin Ulang Koko',
+            'dueDate' => now()->addDays(14)->toDateString(),
+            'channel' => 'WHATSAPP',
+        ])->assertStatus(201);
+
+        // 2. Scan Card OCR endpoint parses Indonesian e-KTP text & flags duplicate match
+        $ktpRaw = "PROVINSI JAWA BARAT\nKABUPATEN BEKASI\nNIK : 3275011203900004\nNama : BUDI SANTOSO\nJenis Kelamin : LAKI-LAKI\nAlamat : JL MERDEKA NO 10\nRT/RW : 003/005\nKel/Desa : JATIASIH\nKecamatan : JATIASIH\nAgama : ISLAM\nPekerjaan : KARYAWAN SWASTA\nTelp: +62 812-7778-8899\n";
+        $scanRes = $this->withHeaders($headers)->postJson('/api/v1/customers/scan-card', [
+            'rawText' => $ktpRaw,
+        ])->assertOk();
+
+        $this->assertSame('KTP', $scanRes->json('data.parsed.idType'));
+        $this->assertSame('3275011203900004', $scanRes->json('data.parsed.idNumber'));
+        $this->assertSame('Budi', $scanRes->json('data.parsed.firstName'));
+        $this->assertSame('Santoso', $scanRes->json('data.parsed.lastName'));
+        $this->assertSame('MALE', $scanRes->json('data.parsed.gender'));
+        $this->assertSame('081277788899', $scanRes->json('data.parsed.phone'));
+        $this->assertSame('Provinsi Jawa Barat', 'Provinsi ' . $scanRes->json('data.parsed.province'));
+        $this->assertNotEmpty($scanRes->json('data.duplicateCandidates'));
+        $this->assertSame($targetId, $scanRes->json('data.duplicateCandidates.0.id'));
+
+        // 3. Merge Preview returns counts before merge
+        $prevRes = $this->withHeaders($headers)->getJson("/api/v1/customers/merge-preview?sourceId={$sourceId}&targetId={$targetId}")
+            ->assertOk();
+        $this->assertSame(1, $prevRes->json('data.source.subAccountsCount'));
+        $this->assertEqualsWithDelta(150000.0, (float) $prevRes->json('data.source.creditBalance'), 0.01);
+
+        // 4. Execute Full Merge (moves sub-accounts, reminders, contacts, credit balance)
+        $mergeRes = $this->withHeaders($headers)->postJson('/api/v1/customers/merge', [
+            'sourceCustomerId' => $sourceId,
+            'targetCustomerId' => $targetId,
+            'resolutionStrategy' => ['profile' => 'FILL_MISSING'],
+        ])->assertOk();
+
+        $this->assertTrue((bool) $mergeRes->json('data.merged'));
+        $this->assertSame(1, $mergeRes->json('data.summary.movedSubAccounts'));
+        $this->assertEqualsWithDelta(150000.0, (float) $mergeRes->json('data.summary.transferredCredit'), 0.01);
+
+        $this->assertSame('MERGED', DB::table('customers')->where('id', $sourceId)->value('status'));
+        $this->assertSame(1, DB::table('customer_sub_accounts')->where('customer_id', $targetId)->count());
+        $this->assertSame(1, DB::table('customer_reminders')->where('customer_id', $targetId)->count());
+        $this->assertEqualsWithDelta(150000.0, (float) DB::table('customer_credit_balances')->where('customer_id', $targetId)->value('balance_amount'), 0.01);
+
+        // 5. Multi-Pet Booking Creation + Recurring Series Edit Scope (THIS_AND_FOLLOWING / ALL)
+        $locId = DB::table('locations')->where('status', 'ACTIVE')->value('id');
+        $svcId = DB::table('services')->where('status', 'ACTIVE')->value('id');
+        $p1Id = DB::table('customer_sub_accounts')->where('customer_id', $targetId)->value('id');
+        $p2Id = $this->withHeaders($headers)->postJson("/api/v1/customers/{$targetId}/sub-accounts", [
+            'name' => 'Mimi',
+            'subjectKind' => 'PET',
+            'species' => 'Kucing',
+        ])->assertStatus(201)->json('data.id');
+
+        $multiRes = $this->withHeaders($headers)->postJson('/api/v1/appointments', [
+            'locationId' => $locId,
+            'customerId' => $targetId,
+            'subAccountIds' => [$p1Id, $p2Id],
+            'serviceId' => $svcId,
+            'startAt' => now()->addDay()->toIso8601String(),
+            'endAt' => now()->addDay()->addMinutes(30)->toIso8601String(),
+            'repeatConfig' => ['period' => 'WEEKLY', 'occurrences' => 2],
+            'notes' => 'Grooming berdua seri mingguan',
+        ])->assertStatus(201);
+
+        $this->assertSame(4, $multiRes->json('data.createdCount'));
+        $firstApptId = $multiRes->json('data.id');
+        $repeatGroupId = DB::table('appointments')->where('id', $firstApptId)->value('repeat_group_id');
+        $this->assertNotEmpty($repeatGroupId);
+
+        $editSeriesRes = $this->withHeaders($headers)->putJson("/api/v1/appointments/{$firstApptId}", [
+            'startAt' => now()->addDay()->addHour()->toIso8601String(),
+            'endAt' => now()->addDay()->addHours(2)->toIso8601String(),
+            'notes' => 'Jadwal seri digeser 1 jam',
+            'repeatScope' => 'ALL',
+        ])->assertOk();
+
+        $this->assertSame(4, $editSeriesRes->json('data.updatedCount'));
+        $this->assertSame(
+            4,
+            DB::table('appointments')->where('repeat_group_id', $repeatGroupId)->where('notes', 'Jadwal seri digeser 1 jam')->count()
+        );
+    }
 }

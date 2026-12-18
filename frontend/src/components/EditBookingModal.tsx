@@ -29,6 +29,8 @@ export interface EditBookingSeed {
   isOffsite?: boolean;
   isNoSaleRequired?: boolean;
   visitReason?: string | null;
+  repeatGroupId?: string | null;
+  repeatRule?: { period?: string; occurrences?: number; index?: number } | null;
   notes: string | null;
 }
 
@@ -69,6 +71,8 @@ interface OverviewSubset {
     isOffsite: boolean;
     isNoSaleRequired: boolean;
     visitReason: string | null;
+    repeatGroupId?: string | null;
+    repeatRule?: { period?: string; occurrences?: number; index?: number } | null;
     notes: string | null;
     overdueInvoicesCount: number;
   };
@@ -117,6 +121,8 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
   const [isOffsite, setIsOffsite] = useState(Boolean(seed.isOffsite));
   const [isEmergency, setIsEmergency] = useState(Boolean(seed.isEmergency));
   const [visitReason, setVisitReason] = useState(seed.visitReason || '');
+  const [repeatGroupId, setRepeatGroupId] = useState<string | null>(seed.repeatGroupId ?? null);
+  const [repeatScope, setRepeatScope] = useState<'THIS_ONLY' | 'THIS_AND_FOLLOWING' | 'ALL'>('THIS_ONLY');
   const [notes, setNotes] = useState(seed.notes || '');
 
   const defaultSvc = services.find((s) => s.id === seed.serviceId) ?? services[0];
@@ -154,6 +160,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
         setIsOffsite(b.isOffsite);
         setIsEmergency(b.isEmergency);
         setVisitReason(b.visitReason || '');
+        setRepeatGroupId(b.repeatGroupId ?? null);
         setNotes(b.notes || '');
         if (res.services.length > 0) {
           setServiceRows(
@@ -238,6 +245,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
           isNoSaleRequired,
           visitReason: visitReason || null,
           notes: notes || null,
+          repeatScope: repeatGroupId ? repeatScope : 'THIS_ONLY',
           services: serviceRows.map((r) => ({
             serviceId: r.serviceId,
             staffId: r.staffId || null,
@@ -275,6 +283,26 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1 hover:bg-slate-100"><X className="h-4 w-4" /></button>
         </div>
+
+        {repeatGroupId && (
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 space-y-2 text-indigo-950">
+            <div className="font-bold">Anda sedang membuat perubahan pada booking perulangan. Cakupan mana yang dipilih?</div>
+            <div className="flex flex-wrap gap-4">
+              <label className="inline-flex items-center gap-1.5 font-semibold">
+                <input type="radio" name="repeatScope" checked={repeatScope === 'THIS_ONLY'} onChange={() => setRepeatScope('THIS_ONLY')} />
+                Hanya booking ini
+              </label>
+              <label className="inline-flex items-center gap-1.5 font-semibold">
+                <input type="radio" name="repeatScope" checked={repeatScope === 'THIS_AND_FOLLOWING'} onChange={() => setRepeatScope('THIS_AND_FOLLOWING')} />
+                Booking ini dan berikutnya
+              </label>
+              <label className="inline-flex items-center gap-1.5 font-semibold">
+                <input type="radio" name="repeatScope" checked={repeatScope === 'ALL'} onChange={() => setRepeatScope('ALL')} />
+                Semua booking dalam seri ini
+              </label>
+            </div>
+          </div>
+        )}
 
         {overdueInvoices.length > 0 && (
           <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900">

@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { BellPlus, CalendarClock, Camera, Check, ClipboardCheck, ExternalLink, GitMerge, KeyRound, ListChecks, PawPrint, Pencil, Plus, ReceiptText, Syringe, Trash2, UserCheck, Users, Wallet, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { BellPlus, CalendarClock, Camera, Check, ClipboardCheck, ExternalLink, FileScan, GitMerge, KeyRound, ListChecks, PawPrint, Pencil, Plus, ReceiptText, Syringe, Trash2, UserCheck, Users, Wallet, X } from 'lucide-react';
 import type { AppointmentItem, ClinicBranding, CustomerItem, LocationItem, SalesInvoiceItem } from '../types/erp';
 import { KrelosesToolbar, exportRowsToCsv } from '../components/KrelosesToolbar';
+import { MergeCustomersModal } from '../components/MergeCustomersModal';
 import { PatientHealthBookModal } from '../components/PatientHealthBookModal';
+import { ScanCardOcrModal } from '../components/ScanCardOcrModal';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
 
@@ -13,6 +15,8 @@ interface CustomersViewProps {
   invoices?: SalesInvoiceItem[];
   clinicBranding?: ClinicBranding;
   liveConnected: boolean;
+  quickAction?: 'NEW_CLIENT' | 'SCAN_CARD' | 'MERGE_CUSTOMERS' | null;
+  onClearQuickAction?: () => void;
   onRefresh: () => Promise<void>;
   onCreateCustomer: (payload: Record<string, unknown>) => Promise<void>;
   onUpdateCustomer: (id: string, payload: Record<string, unknown>) => Promise<void>;
@@ -43,6 +47,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   invoices = [],
   clinicBranding,
   liveConnected,
+  quickAction,
+  onClearQuickAction,
   onRefresh,
   onCreateCustomer,
   onUpdateCustomer,
@@ -92,6 +98,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [mergeModal, setMergeModal] = useState(false);
   const [sourceId, setSourceId] = useState('');
   const [targetId, setTargetId] = useState('');
+  const [scanCardModal, setScanCardModal] = useState(false);
+  const [mergeSuccessMsg, setMergeSuccessMsg] = useState<string | null>(null);
   const [remTitle, setRemTitle] = useState('');
   const [remDate, setRemDate] = useState(() => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
   const [remChannel, setRemChannel] = useState<'WHATSAPP' | 'EMAIL' | 'SMS' | 'IN_APP'>('WHATSAPP');
@@ -198,6 +206,22 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     setCustModal(false);
   };
 
+  useEffect(() => {
+    if (!quickAction) return;
+    if (quickAction === 'NEW_CLIENT') {
+      openCreateCustomer();
+    } else if (quickAction === 'SCAN_CARD') {
+      setScanCardModal(true);
+    } else if (quickAction === 'MERGE_CUSTOMERS') {
+      const s = selectedIds.length >= 2 ? selectedIds[1] : (customers[1]?.id ?? '');
+      const t = selectedIds.length >= 2 ? selectedIds[0] : (activeId || customers[0]?.id || '');
+      setSourceId(s);
+      setTargetId(t);
+      setMergeModal(true);
+    }
+    onClearQuickAction?.();
+  }, [quickAction]);
+
   const handleBulkDelete = async () => {
     if (liveConnected && selectedIds.length > 0) {
       await api.post('/customers/bulk-delete', { ids: selectedIds });
@@ -206,16 +230,6 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       for (const id of selectedIds) await onDeleteCustomer(id);
     }
     setSelectedIds([]);
-  };
-
-  const handleMergeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!sourceId || !targetId || sourceId === targetId) return;
-    if (liveConnected) {
-      await api.post('/customers/merge', { sourceCustomerId: sourceId, targetCustomerId: targetId, resolutionStrategy: { firstName: 'KEEP_TARGET' } });
-      await onRefresh();
-    }
-    setMergeModal(false);
   };
 
   const handleSaveSub = async (e: React.FormEvent) => {
@@ -247,12 +261,39 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             </button>
           </div>
           {custPageTab === 'clients' && (
-            <button type="button" onClick={() => { setSourceId(customers[1]?.id ?? ''); setTargetId(customers[0]?.id ?? ''); setMergeModal(true); }} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3.5 py-2 text-xs font-semibold hover:bg-slate-50" style={{ borderColor: 'var(--border-default)' }}>
-              <GitMerge className="h-3.5 w-3.5 text-teal-700" /> Gabung Duplikat
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setScanCardModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100"
+              >
+                <FileScan className="h-3.5 w-3.5 text-teal-700" /> Scan Card (OCR)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const s = selectedIds.length >= 2 ? selectedIds[1] : (customers.find((c) => c.id !== (activeId || customers[0]?.id))?.id ?? '');
+                  const t = selectedIds.length >= 2 ? selectedIds[0] : (activeId || customers[0]?.id || '');
+                  setSourceId(s);
+                  setTargetId(t);
+                  setMergeModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3.5 py-2 text-xs font-semibold hover:bg-slate-50"
+                style={{ borderColor: 'var(--border-default)' }}
+              >
+                <GitMerge className="h-3.5 w-3.5 text-teal-700" /> Gabungkan Klien {selectedIds.length === 2 ? '(2 dipilih)' : ''}
+              </button>
+            </div>
           )}
         </div>
       </div>
+
+      {mergeSuccessMsg && (
+        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900">
+          <span>{mergeSuccessMsg}</span>
+          <button type="button" onClick={() => setMergeSuccessMsg(null)}><X className="h-3.5 w-3.5" /></button>
+        </div>
+      )}
 
       {custPageTab === 'clients' && (
       <div className="space-y-4">
@@ -336,6 +377,19 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
                   >
                     <KeyRound className="h-3.5 w-3.5" /> Akses Portal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const other = customers.find((c) => c.id !== selected.id);
+                      setSourceId(other?.id ?? '');
+                      setTargetId(selected.id);
+                      setMergeModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                    title="Gabungkan klien duplikat ke klien ini"
+                  >
+                    <GitMerge className="h-3.5 w-3.5" /> Gabungkan
                   </button>
                   <button type="button" onClick={() => setSubModal(true)} className="inline-flex items-center gap-1 rounded-xl border border-teal-700 px-2.5 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50"><Plus className="h-3.5 w-3.5" /> Pasien</button>
                 </div>
@@ -779,20 +833,36 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       )}
 
       {mergeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form onSubmit={handleMergeSubmit} className="w-full max-w-md space-y-4 rounded-2xl border bg-white p-6">
-            <div className="flex items-center justify-between"><h2 className="text-lg font-bold">Penggabungan Klien Duplikat</h2><button type="button" onClick={() => setMergeModal(false)}><X className="h-4 w-4" /></button></div>
-            <div className="space-y-3 text-sm">
-              <label className="block"><span className="text-xs font-semibold">Klien Duplikat (Sumber - akan digabung):</span>
-                <select value={sourceId} onChange={(e) => setSourceId(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName} ({c.recordNumber})</option>)}</select>
-              </label>
-              <label className="block"><span className="text-xs font-semibold">Klien Utama (Target):</span>
-                <select value={targetId} onChange={(e) => setTargetId(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName} ({c.recordNumber})</option>)}</select>
-              </label>
-            </div>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setMergeModal(false)} className="rounded-xl border px-4 py-2 text-xs">Batal</button><button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white">Gabungkan Sekarang</button></div>
-          </form>
-        </div>
+        <MergeCustomersModal
+          customers={customers}
+          initialSourceId={sourceId}
+          initialTargetId={targetId}
+          liveConnected={liveConnected}
+          onClose={() => setMergeModal(false)}
+          onMerged={async (nextTargetId, summaryText) => {
+            setActiveId(nextTargetId);
+            setSelectedIds([]);
+            setMergeSuccessMsg(summaryText);
+            await onRefresh();
+          }}
+        />
+      )}
+
+      {scanCardModal && (
+        <ScanCardOcrModal
+          locations={locations}
+          liveConnected={liveConnected}
+          onClose={() => setScanCardModal(false)}
+          onSelectExistingCustomer={(existingId) => {
+            setActiveId(existingId);
+            setCustPageTab('clients');
+          }}
+          onCustomerCreated={async (newId) => {
+            await onRefresh();
+            setActiveId(newId);
+            setMergeSuccessMsg('Klien baru berhasil didaftarkan dari hasil Scan Card OCR.');
+          }}
+        />
       )}
 
       {creditModalOpen && selected && (
