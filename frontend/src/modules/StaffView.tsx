@@ -404,7 +404,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
               <option value="SPECIAL">Khusus (SPECIAL)</option>
               <option value="UNPAID">Tanpa Gaji (UNPAID)</option>
             </select>
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
               <input type="date" required value={leaveForm.startDate} onChange={(e) => setLeaveForm({ ...leaveForm, startDate: e.target.value })} className="rounded-xl border px-3 py-2" />
               <input type="date" required value={leaveForm.endDate} onChange={(e) => setLeaveForm({ ...leaveForm, endDate: e.target.value })} className="rounded-xl border px-3 py-2" />
             </div>
@@ -447,7 +447,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
             <select value={balForm.staffId || staffList[0]?.id} onChange={(e) => setBalForm({ ...balForm, staffId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm">
               {staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input type="number" min={2020} value={balForm.year} onChange={(e) => setBalForm({ ...balForm, year: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
               <select value={balForm.leaveType} onChange={(e) => setBalForm({ ...balForm, leaveType: e.target.value })} className="rounded-xl border px-3 py-2 text-sm">
                 <option value="ANNUAL">ANNUAL</option>
@@ -498,7 +498,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
             <select value={revForm.staffId || staffList[0]?.id} onChange={(e) => setRevForm({ ...revForm, staffId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm">
               {staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input type="date" required value={revForm.reviewDate} onChange={(e) => setRevForm({ ...revForm, reviewDate: e.target.value })} className="rounded-xl border px-3 py-2 text-sm" />
               <input type="number" min={1} max={5} step="0.1" placeholder="Skor (1-5)" value={revForm.ratingScore} onChange={(e) => setRevForm({ ...revForm, ratingScore: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
             </div>
@@ -790,7 +790,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
               ))}
             </div>
             {modalTab === 'detail' && (
-              <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <input required placeholder="Nama Depan *" value={firstName} onChange={(e) => setFirstName(e.target.value)} className="rounded-xl border px-3 py-2" />
                 <input placeholder="Nama Belakang" value={lastName} onChange={(e) => setLastName(e.target.value)} className="rounded-xl border px-3 py-2" />
                 <input placeholder="Jabatan (Job Title)" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} className="rounded-xl border px-3 py-2" />
@@ -801,13 +801,13 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
                   <option value="MONTHLY">Bulanan</option><option value="WEEKLY">Mingguan</option><option value="DAILY">Harian</option><option value="HOURLY">Per Jam</option>
                 </select>
                 <input type="number" min={0} placeholder="Kompensasi (Rp)" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="rounded-xl border px-3 py-2" />
-                <select value={defaultLocationId} onChange={(e) => setDefaultLocationId(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2">
+                <select value={defaultLocationId} onChange={(e) => setDefaultLocationId(e.target.value)} className="rounded-xl border px-3 py-2 sm:col-span-2">
                   {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </select>
               </div>
             )}
             {modalTab === 'hours' && (
-              <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <label className="block"><span className="text-xs font-semibold text-slate-600">Jam Masuk</span><input type="time" value={workStart} onChange={(e) => setWorkStart(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2" /></label>
                 <label className="block"><span className="text-xs font-semibold text-slate-600">Jam Pulang</span><input type="time" value={workEnd} onChange={(e) => setWorkEnd(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2" /></label>
               </div>

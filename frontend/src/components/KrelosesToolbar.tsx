@@ -81,8 +81,8 @@ export const KrelosesToolbar: React.FC<KrelosesToolbarProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-56">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
             <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <input
               value={search}
@@ -105,7 +105,7 @@ export const KrelosesToolbar: React.FC<KrelosesToolbarProps> = ({
               </button>
               {configOpen && (
                 <div
-                  className="absolute right-0 z-30 mt-1.5 w-48 rounded-xl border bg-white p-2.5"
+                  className="absolute right-0 z-30 mt-1.5 max-w-[calc(100vw-2rem)] w-48 rounded-xl border bg-white p-2.5"
                   style={{ borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-popover)' }}
                 >
                   <div className="mb-1.5 text-[11px] font-bold uppercase text-slate-400">Kolom Tabel</div>

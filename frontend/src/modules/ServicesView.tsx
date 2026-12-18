@@ -289,23 +289,23 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
             <h2 className="font-bold text-sm">Tambah Rencana Perawatan</h2>
             <input required placeholder="Nama Paket Perawatan" value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
             <input placeholder="Diagnosis" value={planForm.diagnosis} onChange={(e) => setPlanForm({ ...planForm, diagnosis: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input type="number" min={1} placeholder="Durasi (hari)" value={planForm.durationDays} onChange={(e) => setPlanForm({ ...planForm, durationDays: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
               <input type="number" min={0} placeholder="Harga" value={planForm.totalPrice} onChange={(e) => setPlanForm({ ...planForm, totalPrice: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
             </div>
             <div className="rounded-xl border bg-slate-50 p-2.5 space-y-2 text-xs" style={{ borderColor: 'var(--border-default)' }}>
               <div className="font-semibold text-slate-700">Rincian Item Perawatan</div>
-              <div className="grid grid-cols-12 gap-1.5">
-                <select value={planItemKind} onChange={(e) => { const k = e.target.value as 'SERVICE' | 'PRODUCT'; setPlanItemKind(k); setPlanItemRefId(k === 'SERVICE' ? (services[0]?.id ?? '') : (productOptions[0]?.id ?? '')); }} className="col-span-4 rounded-lg border bg-white px-2 py-1.5">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-12">
+                <select value={planItemKind} onChange={(e) => { const k = e.target.value as 'SERVICE' | 'PRODUCT'; setPlanItemKind(k); setPlanItemRefId(k === 'SERVICE' ? (services[0]?.id ?? '') : (productOptions[0]?.id ?? '')); }} className="rounded-lg border bg-white px-2 py-1.5 sm:col-span-4">
                   <option value="SERVICE">Servis</option>
                   <option value="PRODUCT">Produk</option>
                 </select>
-                <select value={planItemRefId} onChange={(e) => setPlanItemRefId(e.target.value)} className="col-span-5 rounded-lg border bg-white px-2 py-1.5">
+                <select value={planItemRefId} onChange={(e) => setPlanItemRefId(e.target.value)} className="rounded-lg border bg-white px-2 py-1.5 sm:col-span-5">
                   {planItemKind === 'SERVICE'
                     ? services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)
                     : productOptions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
-                <input type="number" min={1} value={planItemQty} onChange={(e) => setPlanItemQty(Number(e.target.value))} className="col-span-3 rounded-lg border bg-white px-2 py-1.5" />
+                <input type="number" min={1} value={planItemQty} onChange={(e) => setPlanItemQty(Number(e.target.value))} className="col-span-2 rounded-lg border bg-white px-2 py-1.5 sm:col-span-3" />
               </div>
               <button
                 type="button"
@@ -379,7 +379,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
                 <option value="QUARTERLY">Triwulan (QUARTERLY)</option>
                 <option value="YEARLY">Tahunan (YEARLY)</option>
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input type="number" min={0} placeholder="Harga Siklus" value={subForm.cyclePrice} onChange={(e) => setSubForm({ ...subForm, cyclePrice: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
                 <input type="number" min={1} placeholder="Sesi/Siklus" value={subForm.sessionsPerCycle} onChange={(e) => setSubForm({ ...subForm, sessionsPerCycle: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
               </div>
@@ -534,7 +534,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
           <form onSubmit={handleAddPolicy} className="space-y-3 rounded-2xl border bg-white p-5 lg:col-span-4" style={{ borderColor: 'var(--border-default)' }}>
             <h2 className="font-bold text-sm">Tambah Kebijakan Servis</h2>
             <input required placeholder="Nama Kebijakan" value={polForm.name} onChange={(e) => setPolForm({ ...polForm, name: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
-            <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
               <label>Batal (jam)<input type="number" value={polForm.cancellationWindowHours} onChange={(e) => setPolForm({ ...polForm, cancellationWindowHours: Number(e.target.value) })} className="mt-1 w-full rounded-xl border px-2 py-1.5" /></label>
               <label>Ubah (jam)<input type="number" value={polForm.rescheduleWindowHours} onChange={(e) => setPolForm({ ...polForm, rescheduleWindowHours: Number(e.target.value) })} className="mt-1 w-full rounded-xl border px-2 py-1.5" /></label>
               <label>Refund %<input type="number" value={polForm.refundPercentage} onChange={(e) => setPolForm({ ...polForm, refundPercentage: Number(e.target.value) })} className="mt-1 w-full rounded-xl border px-2 py-1.5" /></label>
@@ -545,9 +545,9 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
       )}
 
       {tab === 'settings' && (
-        <div className="max-w-lg space-y-4 rounded-2xl border bg-white p-6" style={{ borderColor: 'var(--border-default)' }}>
+        <div className="max-w-lg space-y-4 rounded-2xl border bg-white p-4 sm:p-6" style={{ borderColor: 'var(--border-default)' }}>
           <h2 className="font-bold text-base">Pengaturan Global Servis &amp; Buffer Booking</h2>
-          <div className="grid grid-cols-2 gap-3 text-sm">
+          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <label>Buffer Sebelum (menit)<input type="number" value={svcSettings.defaultBufferBeforeMin} onChange={(e) => setSvcSettings({ ...svcSettings, defaultBufferBeforeMin: Number(e.target.value) })} className="mt-1 w-full rounded-xl border px-3 py-2" /></label>
             <label>Buffer Setelah (menit)<input type="number" value={svcSettings.defaultBufferAfterMin} onChange={(e) => setSvcSettings({ ...svcSettings, defaultBufferAfterMin: Number(e.target.value) })} className="mt-1 w-full rounded-xl border px-3 py-2" /></label>
           </div>
@@ -561,10 +561,10 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
 
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form onSubmit={handleSaveService} className="w-full max-w-md space-y-4 rounded-2xl border bg-white p-6">
+          <form onSubmit={handleSaveService} className="max-h-[92vh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border bg-white p-4 sm:p-6">
             <div className="flex items-center justify-between"><h2 className="text-lg font-bold">{editing ? 'Edit Servis' : 'Tambah Servis'}</h2><button type="button" onClick={() => setModalOpen(false)}><X className="h-4 w-4" /></button></div>
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <input required placeholder="Nama Servis" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="col-span-2 rounded-xl border px-3 py-2" />
+            <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+              <input required placeholder="Nama Servis" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="rounded-xl border px-3 py-2 sm:col-span-2" />
               <select value={form.categoryId ?? ''} onChange={(e) => setForm({ ...form, categoryId: e.target.value || null })} className="rounded-xl border px-3 py-2">
                 <option value="">-- Kategori Servis --</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}

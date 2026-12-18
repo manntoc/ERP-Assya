@@ -129,7 +129,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/45 pt-24 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/45 px-3 pt-14 backdrop-blur-xs sm:px-4 sm:pt-24"
       onClick={onClose}
     >
       <div

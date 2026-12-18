@@ -132,7 +132,7 @@ export const InpatientDischargeModal: React.FC<InpatientDischargeModalProps> = (
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3">
+              <div className="grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
                 <div><strong>Nama Pasien:</strong> {patientName} {species ? `(${species})` : ''}</div>
                 <div><strong>Pemilik:</strong> {customerName}</div>
                 <div><strong>Diagnosis Akhir:</strong> {summaryRecord.finalDiagnosis}</div>
@@ -228,11 +228,11 @@ export const InpatientDischargeModal: React.FC<InpatientDischargeModalProps> = (
                 </button>
               </div>
               {meds.map((m, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                <div key={idx} className="grid grid-cols-1 items-center gap-1.5 sm:grid-cols-12">
                   <select
                     value={m.productId}
                     onChange={(e) => setMeds((prev) => prev.map((row, i) => (i === idx ? { ...row, productId: e.target.value } : row)))}
-                    className="col-span-5 rounded-lg border bg-white px-2 py-1.5"
+                    className="rounded-lg border bg-white px-2 py-1.5 sm:col-span-5"
                   >
                     {sellableProducts.map((p) => (
                       <option key={p.id} value={p.id}>{p.name}</option>
@@ -244,15 +244,15 @@ export const InpatientDischargeModal: React.FC<InpatientDischargeModalProps> = (
                     step="0.5"
                     value={m.quantity}
                     onChange={(e) => setMeds((prev) => prev.map((row, i) => (i === idx ? { ...row, quantity: Number(e.target.value) || 1 } : row)))}
-                    className="col-span-2 rounded-lg border bg-white px-2 py-1.5 tabular-nums"
+                    className="rounded-lg border bg-white px-2 py-1.5 tabular-nums sm:col-span-2"
                   />
                   <input
                     placeholder="Aturan pakai..."
                     value={m.dosageInstruction}
                     onChange={(e) => setMeds((prev) => prev.map((row, i) => (i === idx ? { ...row, dosageInstruction: e.target.value } : row)))}
-                    className="col-span-4 rounded-lg border bg-white px-2 py-1.5"
+                    className="rounded-lg border bg-white px-2 py-1.5 sm:col-span-4"
                   />
-                  <button type="button" onClick={() => setMeds((prev) => prev.filter((_, i) => i !== idx))} className="col-span-1 flex justify-center text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setMeds((prev) => prev.filter((_, i) => i !== idx))} className="flex justify-center text-rose-600 sm:col-span-1"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               ))}
               {meds.length === 0 && <div className="text-slate-400">Tidak ada obat bawa pulang (opsional). Jika ditambahkan, antrean otomatis diarahkan ke tahap Apotek.</div>}

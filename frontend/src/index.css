@@ -50,12 +50,22 @@ html.dark {
   --text-muted: #64748b;
 }
 
+html {
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   font-family: var(--font-sans);
   background-color: var(--bg-canvas);
   color: var(--text-primary);
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
+}
+
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
 }
 
 .tabular-nums {

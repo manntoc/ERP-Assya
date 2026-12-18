@@ -90,7 +90,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ data, appointments
         </div>
 
         <div
-          className="inline-flex rounded-xl border p-1"
+          className="inline-flex flex-wrap rounded-xl border p-1"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
         >
           {(

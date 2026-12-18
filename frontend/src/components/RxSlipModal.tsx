@@ -40,8 +40,8 @@ export const RxSlipModal: React.FC<RxSlipModalProps> = ({
   clinicBranding,
   onClose,
 }) => (
-  <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4">
-    <div className="w-full max-w-xl rounded-2xl border bg-white p-6 text-xs shadow-2xl space-y-4">
+  <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-3 sm:p-4">
+    <div className="max-h-[92vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl border bg-white p-4 text-xs shadow-2xl sm:p-6">
       <div className="flex items-center justify-between border-b pb-3">
         <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
           <FileText className="h-4 w-4 text-indigo-700" /> Slip Resep Obat Dokter Hewan

@@ -25,7 +25,7 @@ class DatabaseSeeder extends Seeder
         DB::table('tenants')->insert([
             'id' => $tenantId,
             'code' => 'assya-clinic',
-            'name' => 'Assya Veterinary & Clinic Group',
+            'name' => 'AssyaVetClinic',
             'currency_code' => 'IDR',
             'timezone' => 'Asia/Jakarta',
             'locale' => 'id-ID',

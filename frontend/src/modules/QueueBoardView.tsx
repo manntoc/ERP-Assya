@@ -100,14 +100,14 @@ export const QueueBoardView: React.FC<QueueBoardViewProps> = ({
       </div>
 
       {tvMode ? (
-        <div className="grid grid-cols-1 gap-6 rounded-3xl bg-slate-950 p-8 text-white lg:grid-cols-12">
-          <div className="flex flex-col justify-between rounded-2xl bg-teal-900/40 p-8 ring-1 ring-teal-500/40 lg:col-span-7">
+        <div className="grid grid-cols-1 gap-4 rounded-3xl bg-slate-950 p-4 text-white sm:gap-6 sm:p-8 lg:grid-cols-12">
+          <div className="flex flex-col justify-between rounded-2xl bg-teal-900/40 p-5 ring-1 ring-teal-500/40 sm:p-8 lg:col-span-7">
             <div className="text-sm font-semibold uppercase tracking-widest text-teal-300">
               Panggilan Saat Ini
             </div>
             {activeCalled ? (
-              <div className="my-8">
-                <div className="text-7xl font-bold tracking-tight tabular-nums text-white">
+              <div className="my-6 sm:my-8">
+                <div className="text-5xl font-bold tracking-tight tabular-nums text-white sm:text-7xl">
                   {activeCalled.displayCode}
                 </div>
                 <div className="mt-4 text-2xl font-semibold text-teal-100">
@@ -121,7 +121,7 @@ export const QueueBoardView: React.FC<QueueBoardViewProps> = ({
               <div className="my-12 text-xl text-slate-400">Belum ada panggilan aktif.</div>
             )}
             <div className="text-xs text-teal-300/80">
-              Assya Clinic &amp; Veterinary ERP — Display Antrean Otomatis
+              AssyaVetClinic — Display Antrean Otomatis
             </div>
           </div>
 

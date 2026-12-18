@@ -601,7 +601,7 @@ export function App() {
     return (
       <div className="flex min-h-screen items-center justify-center p-6" style={{ backgroundColor: 'var(--bg-canvas)' }}>
         <div className="rounded-2xl border bg-white px-6 py-4 text-sm font-semibold text-slate-600 shadow-sm">
-          Memuat sesi Assya Clinic &amp; Veterinary ERP...
+          Memuat sesi AssyaVetClinic...
         </div>
       </div>
     );
@@ -614,7 +614,7 @@ export function App() {
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-lg font-bold text-white">A</div>
             <div>
-              <h1 className="text-lg font-bold text-slate-900">Assya Clinic &amp; Veterinary ERP</h1>
+              <h1 className="text-lg font-bold text-slate-900">AssyaVetClinic</h1>
               <p className="text-xs text-slate-500">Masuk untuk mengakses data klinik live.</p>
             </div>
           </div>
@@ -634,20 +634,20 @@ export function App() {
 
   return (
     <div className="flex min-h-screen flex-col" style={{ backgroundColor: 'var(--bg-canvas)' }}>
-      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b bg-white px-4 lg:px-6" style={{ borderColor: 'var(--border-default)' }}>
-        <div className="flex items-center gap-3">
-          <button type="button" onClick={() => setMobileNavOpen((v) => !v)} className="rounded-xl border p-2 text-slate-600 lg:hidden" style={{ borderColor: 'var(--border-default)' }} aria-label="Menu">
+      <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b bg-white px-3 sm:px-4 lg:px-6" style={{ borderColor: 'var(--border-default)' }}>
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <button type="button" onClick={() => setMobileNavOpen((v) => !v)} className="shrink-0 rounded-xl border p-2 text-slate-600 lg:hidden" style={{ borderColor: 'var(--border-default)' }} aria-label="Menu">
             {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             {clinicBranding.logoUrl ? (
-              <img src={clinicBranding.logoUrl} alt={clinicBranding.clinicName} className="h-9 w-9 rounded-xl border object-contain bg-white p-0.5" />
+              <img src={clinicBranding.logoUrl} alt={clinicBranding.clinicName} className="h-8 w-8 shrink-0 rounded-xl border bg-white object-contain p-0.5 sm:h-9 sm:w-9" />
             ) : (
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 font-bold text-white">A</div>
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-700 font-bold text-white sm:h-9 sm:w-9">A</div>
             )}
-            <div>
-              <div className="text-sm font-bold leading-tight tracking-tight">{clinicBranding.clinicName}</div>
-              <div className="text-[11px] font-medium text-slate-500">{clinicBranding.tagline}</div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold leading-tight tracking-tight">{clinicBranding.clinicName}</div>
+              <div className="hidden truncate text-[11px] font-medium text-slate-500 sm:block">{clinicBranding.tagline}</div>
             </div>
           </div>
 
@@ -669,7 +669,17 @@ export function App() {
           <kbd className="rounded border bg-white px-1.5 py-0.5 text-[10px] font-semibold">Ctrl+K</kbd>
         </button>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="rounded-xl border p-2 text-slate-600 hover:bg-slate-50 md:hidden"
+            style={{ borderColor: 'var(--border-default)' }}
+            aria-label="Cari Cepat"
+            title="Cari atau Quick Create (Ctrl+K)"
+          >
+            <Search className="h-4 w-4" />
+          </button>
           <span className="hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
             <Sparkles className="h-3 w-3" /> {liveConnected ? 'API Live (MySQL)' : 'Mode Pratinjau'}
           </span>
@@ -684,7 +694,7 @@ export function App() {
               <Zap className="h-3.5 w-3.5 text-amber-600" /> <span className="hidden sm:inline">Menu Cepat</span>
             </button>
             {quickMenuOpen && (
-              <div className="absolute right-0 mt-2 w-60 rounded-2xl border bg-white py-1.5 text-xs shadow-xl z-50" style={{ borderColor: 'var(--border-default)' }}>
+              <div className="fixed inset-x-3 top-[4.25rem] z-50 rounded-2xl border bg-white py-1.5 text-xs shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-60" style={{ borderColor: 'var(--border-default)' }}>
                 <div className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">Menu Cepat Klien</div>
                 <button type="button" onClick={() => { setQuickMenuOpen(false); navigateTo('customers'); setCustomerQuickAction('NEW_CLIENT'); }} className="flex w-full items-center gap-2 px-3 py-2 text-left font-semibold text-slate-800 hover:bg-slate-50">
                   <Plus className="h-3.5 w-3.5 text-teal-700" /> Klien Baru
@@ -728,7 +738,7 @@ export function App() {
               )}
             </button>
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-80 rounded-2xl border bg-white p-3 shadow-xl z-50" style={{ borderColor: 'var(--border-default)' }}>
+              <div className="fixed inset-x-3 top-[4.25rem] z-50 rounded-2xl border bg-white p-3 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80" style={{ borderColor: 'var(--border-default)' }}>
                 <div className="mb-2 flex items-center justify-between border-b pb-2" style={{ borderColor: 'var(--border-default)' }}>
                   <span className="text-xs font-bold text-slate-800">Notifikasi ({unreadNotifs} baru)</span>
                   <div className="flex items-center gap-2">
@@ -779,8 +789,8 @@ export function App() {
               </div>
             )}
           </div>
-          <button type="button" onClick={() => setLoginModalOpen(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800">
-            <LogIn className="h-3.5 w-3.5" /> {session ? session.staffName : 'Hubungkan API'}
+          <button type="button" onClick={() => setLoginModalOpen(true)} className="inline-flex max-w-[110px] items-center gap-1.5 rounded-xl bg-teal-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 sm:max-w-none sm:px-3">
+            <LogIn className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{session ? session.staffName : 'Masuk API'}</span>
           </button>
           {session && (
             <>
@@ -813,7 +823,32 @@ export function App() {
       </header>
 
       <div className="flex flex-1">
-        <aside className={`${mobileNavOpen ? 'fixed inset-y-0 left-0 top-16 z-40 block w-64 shadow-xl' : 'hidden'} w-60 shrink-0 border-r bg-white p-4 lg:static lg:block lg:shadow-none`} style={{ borderColor: 'var(--border-default)' }}>
+        {mobileNavOpen && (
+          <div
+            className="fixed inset-0 top-16 z-30 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
+            onClick={() => setMobileNavOpen(false)}
+          />
+        )}
+        <aside className={`${mobileNavOpen ? 'fixed inset-y-0 left-0 top-16 z-40 block w-64 overflow-y-auto shadow-xl' : 'hidden'} w-60 shrink-0 border-r bg-white p-4 lg:static lg:block lg:shadow-none`} style={{ borderColor: 'var(--border-default)' }}>
+          <div className="mb-4 space-y-2 border-b pb-3 sm:hidden" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Cabang Klinik</span>
+              <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
+                {liveConnected ? 'Live' : 'Pratinjau'}
+              </span>
+            </div>
+            <select
+              value={activeLocationId}
+              onChange={(e) => {
+                setActiveLocationId(e.target.value);
+                if (liveConnected) void syncFromApi(e.target.value);
+              }}
+              className="w-full rounded-xl border bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none"
+              style={{ borderColor: 'var(--border-default)' }}
+            >
+              {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
+            </select>
+          </div>
           <nav className="space-y-5">
             {NAV_GROUPS.map((grp) => (
               <div key={grp.groupLabel}>
@@ -839,7 +874,7 @@ export function App() {
           </nav>
         </aside>
 
-        <main className="flex-1 p-5 lg:p-8">
+        <main className="min-w-0 flex-1 p-3 sm:p-5 lg:p-8">
           <Suspense fallback={<div className="rounded-2xl border bg-white p-8 text-center text-xs text-slate-500">Memuat modul...</div>}>
           {activeNav === 'dashboard' && <DashboardView data={dashboard} appointments={appointments} liveConnected={liveConnected} onNavigate={navigateTo} />}
           {activeNav === 'calendar' && (

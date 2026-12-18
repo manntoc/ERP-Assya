@@ -410,7 +410,7 @@ export const InpatientWardBoard: React.FC<InpatientWardBoardProps> = ({
               <option value="ISOLATION">Isolasi Virus Menular (Parvo / Panleuko / Calici)</option>
               <option value="BOARDING">Rawat Sehat / Pet Boarding</option>
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <label className="block">
                 <span className="text-[11px] text-slate-500">Tarif Sewa / Hari (Rp) *</span>
                 <input type="number" min={0} required value={cageForm.dailyRate} onChange={(e) => setCageForm({ ...cageForm, dailyRate: e.target.value })} className="mt-0.5 w-full rounded-xl border px-3 py-2 tabular-nums" />

@@ -241,7 +241,7 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
               </div>
             </div>
 
-            <div className="inline-flex rounded-xl border bg-white p-1 text-xs font-semibold">
+            <div className="inline-flex flex-wrap rounded-xl border bg-white p-1 text-xs font-semibold">
               <button type="button" onClick={() => setTab('pets')} className="rounded-lg px-4 py-2" style={tab === 'pets' ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : undefined}>
                 <PawPrint className="mr-1.5 inline h-3.5 w-3.5" /> Hewan, Vaksin &amp; Rawat Inap ({dashboard.pets.length})
               </button>

@@ -142,7 +142,7 @@ export const PatientHealthBookModal: React.FC<PatientHealthBookModalProps> = ({
             <p className="text-xs text-slate-500">Pemilik: {ownerName} • {species || 'Hewan'}{breed ? ` (${breed})` : ''}</p>
           </div>
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-xl border bg-slate-50 p-1 text-xs font-semibold">
+            <div className="inline-flex flex-wrap rounded-xl border bg-slate-50 p-1 text-xs font-semibold">
               <button type="button" onClick={() => setActiveSection('vaccinations')} className="rounded-lg px-3 py-1.5" style={activeSection === 'vaccinations' ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : undefined}>
                 <Syringe className="mr-1 inline h-3.5 w-3.5" /> Kartu Vaksin ({vaccinations.length})
               </button>
@@ -159,7 +159,7 @@ export const PatientHealthBookModal: React.FC<PatientHealthBookModalProps> = ({
         {certPreview ? (
           <div className="rounded-2xl border-2 border-teal-700 bg-white p-6 space-y-4 text-xs">
             <ClinicLetterhead branding={clinicBranding} subtitle="SERTIFIKAT VAKSINASI & KETERANGAN KESEHATAN HEWAN" />
-            <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4">
+            <div className="grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-4 sm:grid-cols-2">
               <div><span className="text-slate-500">No. Sertifikat:</span> <strong className="font-mono">{certPreview.certificateNo}</strong></div>
               <div><span className="text-slate-500">Tanggal Tindakan:</span> <strong>{certPreview.administeredDate}</strong></div>
               <div><span className="text-slate-500">Nama Pasien / Hewan:</span> <strong>{patientName} ({species || '-'}{breed ? ` • ${breed}` : ''})</strong></div>
@@ -193,13 +193,13 @@ export const PatientHealthBookModal: React.FC<PatientHealthBookModalProps> = ({
                 <option value="HEALTH_CHECK">Surat Keterangan Sehat</option>
               </select>
               <input required placeholder="Nama Vaksin / Produk (mis. Felocel 4 / Rabies) *" value={vacForm.vaccineName} onChange={(e) => setVacForm({ ...vacForm, vaccineName: e.target.value })} className="w-full rounded-xl border bg-white px-3 py-2" />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input placeholder="No. Batch / Lot" value={vacForm.batchNumber} onChange={(e) => setVacForm({ ...vacForm, batchNumber: e.target.value })} className="rounded-xl border bg-white px-3 py-2" />
                 <input placeholder="Dosis (1 ml)" value={vacForm.doseText} onChange={(e) => setVacForm({ ...vacForm, doseText: e.target.value })} className="rounded-xl border bg-white px-3 py-2" />
                 <input type="number" step="0.01" placeholder="Berat (kg)" value={vacForm.weightKg} onChange={(e) => setVacForm({ ...vacForm, weightKg: e.target.value })} className="rounded-xl border bg-white px-3 py-2" />
                 <input type="number" step="0.1" placeholder="Suhu (°C)" value={vacForm.temperatureC} onChange={(e) => setVacForm({ ...vacForm, temperatureC: e.target.value })} className="rounded-xl border bg-white px-3 py-2" />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="block"><span className="text-[11px] text-slate-500">Tgl Pemberian *</span><input type="date" required value={vacForm.administeredDate} onChange={(e) => setVacForm({ ...vacForm, administeredDate: e.target.value })} className="mt-0.5 w-full rounded-xl border bg-white px-2.5 py-1.5" /></label>
                 <label className="block"><span className="text-[11px] text-slate-500">Booster Berikutnya</span><input type="date" value={vacForm.nextDueDate} onChange={(e) => setVacForm({ ...vacForm, nextDueDate: e.target.value })} className="mt-0.5 w-full rounded-xl border bg-white px-2.5 py-1.5" /></label>
               </div>

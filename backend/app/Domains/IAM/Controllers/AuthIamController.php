@@ -170,9 +170,9 @@ class AuthIamController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
-                'clinicName' => $tenant->name,
+                'clinicName' => $tenant->name ?: 'AssyaVetClinic',
                 'logoUrl' => $tenant->logo_url,
-                'tagline' => $tenant->tagline ?? 'Klinik Hewan & Layanan Kesehatan Terpadu',
+                'tagline' => $tenant->tagline ?? 'Clinic & Pet Hotel',
                 'phone' => $tenant->phone ?: ($primaryLoc->phone ?? ''),
                 'email' => $tenant->email ?? '',
                 'addressLine' => $tenant->address_line ?: ($primaryLoc?->address_line ? "{$primaryLoc->address_line}, {$primaryLoc->city}" : ''),

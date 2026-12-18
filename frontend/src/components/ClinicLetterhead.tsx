@@ -2,9 +2,9 @@ import React from 'react';
 import type { ClinicBranding } from '../types/erp';
 
 export const DEFAULT_BRANDING: ClinicBranding = {
-  clinicName: 'Assya Clinic & Veterinary ERP',
+  clinicName: 'AssyaVetClinic',
   logoUrl: null,
-  tagline: 'Klinik Hewan & Layanan Kesehatan Terpadu',
+  tagline: 'Clinic & Pet Hotel',
   phone: '',
   email: '',
   addressLine: '',

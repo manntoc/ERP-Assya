@@ -189,7 +189,7 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
             <button type="button" onClick={() => { setCustomerId(customers[0]?.id ?? ''); setItemKind('SERVICE'); setItemRefId(services[0]?.id ?? ''); setModalOpen(true); }} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"><Plus className="h-4 w-4" /> Buat Invoice</button>
           </div>
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="overflow-hidden rounded-2xl border bg-white lg:col-span-7" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="overflow-x-auto rounded-2xl border bg-white lg:col-span-7" style={{ borderColor: 'var(--border-default)' }}>
               <table className="w-full text-left text-sm">
                 <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
                   <tr><th className="px-4 py-3">No. Invoice</th><th className="px-4 py-3">Klien</th><th className="px-4 py-3 text-right">Total</th><th className="px-4 py-3 text-right">Sisa</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Aksi</th></tr>
@@ -221,7 +221,7 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
                   <div className="flex justify-between rounded-xl bg-slate-50 p-3 text-base font-bold text-teal-800"><span>Sisa Tagihan</span><span className="tabular-nums">Rp {selected.balanceDue.toLocaleString('id-ID')}</span></div>
                   {selected.balanceDue > 0 && (
                     <div className="space-y-3">
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                         {(['QRIS', 'CASH', 'CARD', 'BANK_TRANSFER', 'DEPOSIT_CREDIT'] as const).map((m) => (
                           <button key={m} type="button" onClick={() => setMethod(m)} className="rounded-lg border px-2 py-1.5 text-xs font-semibold" style={method === m ? { backgroundColor: 'var(--brand-primary)', color: '#FFF', borderColor: 'var(--brand-primary)' } : { borderColor: 'var(--border-default)' }}>{m === 'DEPOSIT_CREDIT' ? 'Deposit' : m.replace('_', ' ')}</button>
                         ))}
@@ -487,7 +487,7 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
                   {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               )}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <select value={ruleForm.calcMode} onChange={(e) => setRuleForm({ ...ruleForm, calcMode: e.target.value })} className="rounded-xl border px-3 py-2 text-sm">
                   <option value="PERCENTAGE">Persen (%)</option>
                   <option value="FIXED">Nominal (Rp)</option>
@@ -591,7 +591,7 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
                 <option value="">-- Pilih Perusahaan --</option>
                 {accountingCompanies.map((c) => <option key={c.id} value={c.id}>{c.companyName}</option>)}
               </select>
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
                 <input type="date" required value={exportForm.periodStart} onChange={(e) => setExportForm({ ...exportForm, periodStart: e.target.value })} className="rounded-xl border px-3 py-2" />
                 <input type="date" required value={exportForm.periodEnd} onChange={(e) => setExportForm({ ...exportForm, periodEnd: e.target.value })} className="rounded-xl border px-3 py-2" />
               </div>
@@ -667,17 +667,17 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
 
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form onSubmit={handleCreateSubmit} className="w-full max-w-lg space-y-4 rounded-2xl border bg-white p-6">
+          <form onSubmit={handleCreateSubmit} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border bg-white p-4 sm:p-6">
             <div className="flex items-center justify-between"><h2 className="text-lg font-bold">Buat Invoice POS (Multi-Item)</h2><button type="button" onClick={() => setModalOpen(false)}><X className="h-4 w-4" /></button></div>
             <div className="space-y-3 text-sm">
               <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="w-full rounded-xl border px-3 py-2">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}</select>
-              <div className="grid grid-cols-12 gap-2">
-                <select value={itemKind} onChange={(e) => { const n = e.target.value as 'SERVICE' | 'PRODUCT'; setItemKind(n); setItemRefId(n === 'SERVICE' ? (services[0]?.id ?? '') : (products[0]?.id ?? '')); }} className="col-span-3 rounded-xl border px-2 py-2 text-xs"><option value="SERVICE">Servis</option><option value="PRODUCT">Produk</option></select>
-                <select value={itemRefId} onChange={(e) => setItemRefId(e.target.value)} className="col-span-5 rounded-xl border px-2 py-2 text-xs">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-12">
+                <select value={itemKind} onChange={(e) => { const n = e.target.value as 'SERVICE' | 'PRODUCT'; setItemKind(n); setItemRefId(n === 'SERVICE' ? (services[0]?.id ?? '') : (products[0]?.id ?? '')); }} className="rounded-xl border px-2 py-2 text-xs sm:col-span-3"><option value="SERVICE">Servis</option><option value="PRODUCT">Produk</option></select>
+                <select value={itemRefId} onChange={(e) => setItemRefId(e.target.value)} className="col-span-2 rounded-xl border px-2 py-2 text-xs sm:col-span-5">
                   {itemKind === 'SERVICE' ? services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>) : products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
-                <input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} className="col-span-2 rounded-xl border px-2 py-2 text-xs" />
-                <button type="button" onClick={addCartLine} className="col-span-2 rounded-xl bg-slate-800 px-2 py-2 text-xs font-semibold text-white">+ Item</button>
+                <input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} className="rounded-xl border px-2 py-2 text-xs sm:col-span-2" />
+                <button type="button" onClick={addCartLine} className="rounded-xl bg-slate-800 px-2 py-2 text-xs font-semibold text-white sm:col-span-2">+ Item</button>
               </div>
               {cartItems.length > 0 && (
                 <div className="max-h-36 overflow-y-auto rounded-xl border bg-slate-50 p-2 space-y-1 text-xs">

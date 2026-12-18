@@ -468,7 +468,7 @@ export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveCon
               <select value={form.locationType} onChange={(e) => setForm({ ...form, locationType: e.target.value as LocationItem['locationType'] })} className="w-full rounded-xl border px-3 py-2">
                 <option value="CLINIC">CLINIC</option><option value="BRANCH">BRANCH</option><option value="MOBILE_OFFSITE">MOBILE_OFFSITE</option><option value="WAREHOUSE">WAREHOUSE</option>
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input placeholder="Kota" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
                 <input placeholder="Telepon" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
               </div>
@@ -490,7 +490,7 @@ export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveCon
               <select value={facForm.facilityType} onChange={(e) => setFacForm({ ...facForm, facilityType: e.target.value })} className="w-full rounded-xl border px-3 py-2">
                 <option value="ROOM">ROOM</option><option value="INPATIENT_CAGE">INPATIENT_CAGE</option><option value="OPERATING_THEATER">OPERATING_THEATER</option><option value="EQUIPMENT">EQUIPMENT</option><option value="GROOMING_STATION">GROOMING_STATION</option>
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input type="number" min={1} required value={facForm.capacity} onChange={(e) => setFacForm({ ...facForm, capacity: Number(e.target.value) })} className="w-full rounded-xl border px-3 py-2" />
                 <input placeholder="Unit (Slot/Kandang)" value={facForm.unitLabel} onChange={(e) => setFacForm({ ...facForm, unitLabel: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
               </div>

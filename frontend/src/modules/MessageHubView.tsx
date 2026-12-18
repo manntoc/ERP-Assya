@@ -131,7 +131,7 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Komunikasi pelanggan multi-channel (WhatsApp, Email, SMS, In-App), templat otomatis, &amp; konfigurasi gateway.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border bg-white p-1" style={{ borderColor: 'var(--border-default)' }}>
+          <div className="inline-flex flex-wrap rounded-xl border bg-white p-1" style={{ borderColor: 'var(--border-default)' }}>
             {([
               ['inbox', 'Kotak Pesan', <Inbox className="h-3.5 w-3.5" />],
               ['templates', 'Templat Pesan', <FileCode2 className="h-3.5 w-3.5" />],
@@ -197,7 +197,7 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
           {composeOpen && (
             <form onSubmit={handleSend} className="space-y-3 rounded-2xl border bg-white p-5" style={{ borderColor: 'var(--border-default)' }}>
               <h2 className="font-bold text-sm">Kirim Pesan Baru</h2>
-              <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <select value={customerId || customers[0]?.id} onChange={(e) => setCustomerId(e.target.value)} className="rounded-xl border px-3 py-2">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}</select>
                 <select value={channel} onChange={(e) => setChannel(e.target.value as 'WHATSAPP' | 'EMAIL' | 'SMS' | 'IN_APP')} className="rounded-xl border px-3 py-2"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="SMS">SMS</option><option value="IN_APP">In-App</option></select>
               </div>
@@ -299,7 +299,7 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
           >
             <h2 className="font-bold text-sm flex items-center gap-1.5"><Plus className="h-4 w-4 text-teal-700" /> Buat Templat Pesan Baru</h2>
             <input required placeholder="Nama Templat (mis. Pengingat H-1)" value={tplName} onChange={(e) => setTplName(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm" />
-            <div className="grid grid-cols-2 gap-2 text-sm">
+            <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
               <select value={tplTrigger} onChange={(e) => setTplTrigger(e.target.value)} className="rounded-xl border px-3 py-2">
                 <option value="APPOINTMENT_REMINDER">Pengingat Booking</option>
                 <option value="INVOICE_RECEIPT">Kwitansi POS</option>

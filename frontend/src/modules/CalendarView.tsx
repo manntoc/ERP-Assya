@@ -1025,7 +1025,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </table>
             </div>
           ) : (
-            <div className="overflow-visible rounded-2xl border bg-white" style={{ borderColor: 'var(--border-default)' }}>
+            <div className={`overflow-x-auto rounded-2xl border bg-white ${pqItems.length > 0 ? 'pb-36 -mb-32' : ''}`} style={{ borderColor: 'var(--border-default)' }}>
               <table className="w-full text-left text-sm">
                 <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
                   <tr>
@@ -1196,13 +1196,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
           <form onSubmit={async (e) => { e.preventDefault(); if (liveConnected) { const c = customers.find((x) => x.id === (soapForm.customerId || customers[0]?.id)); await api.post('/clinical-notes', { ...soapForm, customerId: c?.id, subAccountId: soapForm.subAccountId || c?.subAccounts[0]?.id }); await loadSubmodules(); setSoapForm({ ...soapForm, diagnosisLabel: '', subjectiveText: '', objectiveText: '', assessmentText: '', planText: '' }); } }} className="space-y-3 rounded-2xl border bg-white p-5 lg:col-span-5" style={{ borderColor: 'var(--border-default)' }}>
             <h2 className="font-bold text-sm">Tulis Catatan Klinis SOAP</h2>
-            <div className="grid grid-cols-2 gap-2 text-sm">
+            <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
               <select value={soapForm.customerId || customers[0]?.id} onChange={(e) => { const cid = e.target.value; setSoapForm({ ...soapForm, customerId: cid, subAccountId: customers.find((x) => x.id === cid)?.subAccounts[0]?.id ?? '' }); }} className="rounded-xl border px-3 py-2">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}</select>
               <select value={soapForm.subAccountId || customers.find((x) => x.id === (soapForm.customerId || customers[0]?.id))?.subAccounts[0]?.id || ''} onChange={(e) => setSoapForm({ ...soapForm, subAccountId: e.target.value })} className="rounded-xl border px-3 py-2">{(customers.find((x) => x.id === (soapForm.customerId || customers[0]?.id))?.subAccounts ?? []).map((sa) => <option key={sa.id} value={sa.id}>{sa.name}</option>)}</select>
             </div>
-            <div className="grid grid-cols-3 gap-2 text-sm">
+            <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
               <input placeholder="Kode ICD" value={soapForm.diagnosisCode} onChange={(e) => setSoapForm({ ...soapForm, diagnosisCode: e.target.value })} className="rounded-xl border px-3 py-2 font-mono text-xs" />
-              <input required placeholder="Diagnosis Utama *" value={soapForm.diagnosisLabel} onChange={(e) => setSoapForm({ ...soapForm, diagnosisLabel: e.target.value })} className="col-span-2 rounded-xl border px-3 py-2" />
+              <input required placeholder="Diagnosis Utama *" value={soapForm.diagnosisLabel} onChange={(e) => setSoapForm({ ...soapForm, diagnosisLabel: e.target.value })} className="rounded-xl border px-3 py-2 sm:col-span-2" />
             </div>
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600"><span>S (Subjective)</span><button type="button" onClick={() => voice.toggle('soap_s', (txt) => setSoapForm((p) => ({ ...p, subjectiveText: p.subjectiveText ? `${p.subjectiveText} ${txt}` : txt })))} className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${voice.listeningKey === 'soap_s' ? 'bg-rose-600 text-white' : 'border text-slate-700 hover:bg-slate-50'}`}>{voice.listeningKey === 'soap_s' ? <><MicOff className="h-3 w-3" /> Stop</> : <><Mic className="h-3 w-3" /> Dictate</>}</button></div>
@@ -1231,11 +1231,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
       {/* MODAL BUAT / EDIT BOOKING (+ Alasan Kunjungan, Walk-in/Emergency, Perulangan/Repeat) */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form onSubmit={handleCreateSubmit} className="w-full max-w-lg space-y-4 rounded-2xl border bg-white p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
+          <form onSubmit={handleCreateSubmit} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border bg-white p-4 sm:p-6">
             <div className="flex items-center justify-between"><h2 className="text-lg font-bold">{editingAppt ? 'Reschedule / Edit Booking' : 'Buat Booking Baru'}</h2><button type="button" onClick={() => setModalOpen(false)}><X className="h-4 w-4" /></button></div>
             {formError && <div className="rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-700">{formError}</div>}
-            <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
               <select
                 disabled={Boolean(editingAppt)}
                 value={customerId}
@@ -1246,13 +1246,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   setSelectedSubAccountIds(firstSub ? [firstSub] : []);
                   setSubAccountId(firstSub ?? '');
                 }}
-                className="col-span-2 rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100"
+                className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100 sm:col-span-2"
               >
                 {customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
               </select>
 
               {!editingAppt && (
-                <div className="col-span-2 rounded-xl border bg-slate-50 p-3 space-y-2">
+                <div className="space-y-2 rounded-xl border bg-slate-50 p-3 sm:col-span-2">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-slate-700">Sub Akun / Pasien (Bisa Pilih Lebih Dari 1 Hewan)</span>
                     <div className="flex items-center gap-2">
@@ -1296,8 +1296,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     )}
                   </div>
                   {showInlinePetAdd && (
-                    <div className="flex gap-1.5 pt-1">
-                      <input placeholder="Nama Hewan Baru *" value={inlinePetName} onChange={(e) => setInlinePetName(e.target.value)} className="flex-1 rounded-lg border bg-white px-2.5 py-1" />
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <input placeholder="Nama Hewan Baru *" value={inlinePetName} onChange={(e) => setInlinePetName(e.target.value)} className="min-w-[140px] flex-1 rounded-lg border bg-white px-2.5 py-1" />
                       <select value={inlinePetSpecies} onChange={(e) => setInlinePetSpecies(e.target.value)} className="rounded-lg border bg-white px-2 py-1">
                         <option value="Kucing">Kucing</option><option value="Anjing">Anjing</option><option value="Kelinci">Kelinci</option><option value="Lainnya">Lainnya</option>
                       </select>
@@ -1327,16 +1327,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
               <select disabled={Boolean(editingAppt)} value={serviceId} onChange={(e) => setServiceId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100">{services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
               <select value={staffId} onChange={(e) => setStaffId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">{staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}</select>
-              <select value={facilityId} onChange={(e) => setFacilityId(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm"><option value="">-- Fasilitas / Ruangan / Kandang (Opsional) --</option>{renderGroupedFacilityOptions(true)}</select>
-              <input type="datetime-local" required value={startLocal} onChange={(e) => setStartLocal(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm" />
+              <select value={facilityId} onChange={(e) => setFacilityId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm sm:col-span-2"><option value="">-- Fasilitas / Ruangan / Kandang (Opsional) --</option>{renderGroupedFacilityOptions(true)}</select>
+              <input type="datetime-local" required value={startLocal} onChange={(e) => setStartLocal(e.target.value)} className="rounded-xl border px-3 py-2 text-sm sm:col-span-2" />
               {!editingAppt && (
                 <>
-                  <input placeholder="Alasan kunjungan (mis. Vaksinasi Tahunan / Kontrol)" value={visitReason} onChange={(e) => setVisitReason(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2" />
-                  <div className="col-span-2 flex flex-wrap items-center gap-4">
+                  <input placeholder="Alasan kunjungan (mis. Vaksinasi Tahunan / Kontrol)" value={visitReason} onChange={(e) => setVisitReason(e.target.value)} className="rounded-xl border px-3 py-2 sm:col-span-2" />
+                  <div className="flex flex-wrap items-center gap-4 sm:col-span-2">
                     <label className="inline-flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={isWalkInFlag} onChange={(e) => setIsWalkInFlag(e.target.checked)} /> Langsung datang (Walk-in)</label>
                     <label className="inline-flex items-center gap-1.5 font-semibold text-rose-700"><input type="checkbox" checked={isEmergencyFlag} onChange={(e) => setIsEmergencyFlag(e.target.checked)} /> Kasus Darurat</label>
                   </div>
-                  <div className="col-span-2 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5">
+                  <div className="grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-2.5 sm:col-span-2 sm:grid-cols-2">
                     <div>
                       <label className="font-semibold flex items-center gap-1"><Repeat className="h-3 w-3" /> Perulangan</label>
                       <select value={repeatPeriod} onChange={(e) => setRepeatPeriod(e.target.value as typeof repeatPeriod)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
@@ -1352,7 +1352,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   </div>
                 </>
               )}
-              <input placeholder="Catatan Booking" value={notes} onChange={(e) => setNotes(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm" />
+              <input placeholder="Catatan Booking" value={notes} onChange={(e) => setNotes(e.target.value)} className="rounded-xl border px-3 py-2 text-sm sm:col-span-2" />
             </div>
             <div className="flex justify-end gap-2"><button type="button" onClick={() => setModalOpen(false)} className="rounded-xl border px-4 py-2 text-xs">Batal</button><button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white">Simpan Booking</button></div>
           </form>
@@ -1580,7 +1580,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           </tbody>
                         </table>
                       </div>
-                      <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/appointments/${overviewData.booking.id}/vitals`, { temperatureC: Number(vitalForm.temperatureC) || null, weightKg: Number(vitalForm.weightKg) || null, behavior: vitalForm.behavior || null, bcsScore: Number(vitalForm.bcsScore) || null, bloodGlucose: Number(vitalForm.bloodGlucose) || null, mapBp: Number(vitalForm.mapBp) || null, crtSec: Number(vitalForm.crtSec) || null, heartRateBpm: Number(vitalForm.heartRateBpm) || null, mucousMembrane: vitalForm.mucousMembrane || null, spo2Percent: Number(vitalForm.spo2Percent) || null, respiratoryRateBpm: Number(vitalForm.respiratoryRateBpm) || null }); await openBookingOverview(overviewData.booking.id); }} className="grid grid-cols-4 gap-2 border-t pt-2.5 text-[11px]">
+                      <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/appointments/${overviewData.booking.id}/vitals`, { temperatureC: Number(vitalForm.temperatureC) || null, weightKg: Number(vitalForm.weightKg) || null, behavior: vitalForm.behavior || null, bcsScore: Number(vitalForm.bcsScore) || null, bloodGlucose: Number(vitalForm.bloodGlucose) || null, mapBp: Number(vitalForm.mapBp) || null, crtSec: Number(vitalForm.crtSec) || null, heartRateBpm: Number(vitalForm.heartRateBpm) || null, mucousMembrane: vitalForm.mucousMembrane || null, spo2Percent: Number(vitalForm.spo2Percent) || null, respiratoryRateBpm: Number(vitalForm.respiratoryRateBpm) || null }); await openBookingOverview(overviewData.booking.id); }} className="grid grid-cols-2 gap-2 border-t pt-2.5 text-[11px] sm:grid-cols-4">
                         <label>Suhu °C<input value={vitalForm.temperatureC} onChange={(e) => setVitalForm({ ...vitalForm, temperatureC: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
                         <label>Berat kg<input value={vitalForm.weightKg} onChange={(e) => setVitalForm({ ...vitalForm, weightKg: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
                         <label>HR bpm<input value={vitalForm.heartRateBpm} onChange={(e) => setVitalForm({ ...vitalForm, heartRateBpm: e.target.value })} className="mt-0.5 w-full rounded border px-1.5 py-1" /></label>
@@ -1622,11 +1622,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         ))}
                       </div>
                       <form onSubmit={async (e) => { e.preventDefault(); const refId = addCartForm.itemRefId || (addCartForm.itemKind === 'PRODUCT' ? products[0]?.id : services[0]?.id) || ''; if (!refId) return; await api.post(`/appointments/${overviewData.booking.id}/cart-items`, { itemKind: addCartForm.itemKind, itemRefId: refId, quantity: addCartForm.quantity, isPrescribed: addCartForm.itemKind === 'PRODUCT' ? addCartForm.isPrescribed : false }); await openBookingOverview(overviewData.booking.id); }} className="space-y-1.5 text-xs">
-                        <div className="grid grid-cols-12 gap-1.5">
-                          <select value={addCartForm.itemKind} onChange={(e) => { const k = e.target.value as 'PRODUCT' | 'SERVICE'; setAddCartForm({ ...addCartForm, itemKind: k, itemRefId: k === 'PRODUCT' ? (products[0]?.id ?? '') : (services[0]?.id ?? '') }); }} className="col-span-3 rounded-lg border px-2 py-1"><option value="PRODUCT">Produk</option><option value="SERVICE">Servis</option></select>
-                          <select value={addCartForm.itemRefId} onChange={(e) => setAddCartForm({ ...addCartForm, itemRefId: e.target.value })} className="col-span-5 rounded-lg border px-2 py-1">{addCartForm.itemKind === 'PRODUCT' ? products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>) : services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-                          <input type="number" min={1} value={addCartForm.quantity} onChange={(e) => setAddCartForm({ ...addCartForm, quantity: Number(e.target.value) })} className="col-span-2 rounded-lg border px-2 py-1" />
-                          <button type="submit" className="col-span-2 rounded-lg bg-teal-700 py-1 font-semibold text-white">+ Item</button>
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-12">
+                          <select value={addCartForm.itemKind} onChange={(e) => { const k = e.target.value as 'PRODUCT' | 'SERVICE'; setAddCartForm({ ...addCartForm, itemKind: k, itemRefId: k === 'PRODUCT' ? (products[0]?.id ?? '') : (services[0]?.id ?? '') }); }} className="rounded-lg border px-2 py-1 sm:col-span-3"><option value="PRODUCT">Produk</option><option value="SERVICE">Servis</option></select>
+                          <select value={addCartForm.itemRefId} onChange={(e) => setAddCartForm({ ...addCartForm, itemRefId: e.target.value })} className="col-span-2 rounded-lg border px-2 py-1 sm:col-span-5">{addCartForm.itemKind === 'PRODUCT' ? products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>) : services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                          <input type="number" min={1} value={addCartForm.quantity} onChange={(e) => setAddCartForm({ ...addCartForm, quantity: Number(e.target.value) })} className="rounded-lg border px-2 py-1 sm:col-span-2" />
+                          <button type="submit" className="rounded-lg bg-teal-700 py-1 font-semibold text-white sm:col-span-2">+ Item</button>
                         </div>
                         {addCartForm.itemKind === 'PRODUCT' && <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={addCartForm.isPrescribed} onChange={(e) => setAddCartForm({ ...addCartForm, isPrescribed: e.target.checked })} /> Item Resep Obat (auto-route ke Apotek)</label>}
                       </form>
@@ -1643,7 +1643,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </div>
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                         <form onSubmit={async (e) => { e.preventDefault(); if (!overviewData.booking.subAccountId) return; await api.post('/clinical-notes', { customerId: overviewData.booking.customerId, subAccountId: overviewData.booking.subAccountId, appointmentId: overviewData.booking.id, noteCategory: ovNoteForm.noteCategory, diagnosisCode: ovNoteForm.diagnosisCode || null, diagnosisLabel: ovNoteForm.diagnosisLabel, subjectiveText: ovNoteForm.subjectiveText, objectiveText: ovNoteForm.objectiveText, assessmentText: ovNoteForm.assessmentText, planText: ovNoteForm.planText, anatomicalAnnotations: diagramPins }); setOvNoteForm({ noteCategory: 'Rajal', diagnosisCode: '', diagnosisLabel: '', subjectiveText: '', objectiveText: '', assessmentText: '', planText: '' }); setDiagramPins([]); await openBookingOverview(overviewData.booking.id); }} className="space-y-2">
-                          <div className="grid grid-cols-2 gap-1.5">
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                             <select value={ovNoteForm.noteCategory} onChange={(e) => setOvNoteForm({ ...ovNoteForm, noteCategory: e.target.value })} className="rounded-lg border px-2 py-1"><option value="Rajal">Rajal</option><option value="Observasi">Observasi</option><option value="Operasi">Operasi</option><option value="Opname">Opname</option><option value="Grooming">Grooming</option></select>
                             <input required placeholder="Judul / Diagnosis *" value={ovNoteForm.diagnosisLabel} onChange={(e) => setOvNoteForm({ ...ovNoteForm, diagnosisLabel: e.target.value })} className="rounded-lg border px-2 py-1" />
                           </div>
@@ -2151,7 +2151,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           }}
                           className="space-y-2"
                         >
-                          <div className="grid grid-cols-3 gap-1.5">
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                             <select value={dailyForm.reportPeriod} onChange={(e) => setDailyForm({ ...dailyForm, reportPeriod: e.target.value as 'PAGI' | 'SORE' | 'MALAM' })} className="rounded-lg border bg-white px-2 py-1.5">
                               <option value="PAGI">Laporan Pagi</option>
                               <option value="SORE">Laporan Sore</option>
@@ -2170,7 +2170,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               <option value="NONE">Tidak Makan</option>
                             </select>
                           </div>
-                          <div className="grid grid-cols-2 gap-1.5">
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                             <input type="number" step="0.1" placeholder="Suhu °C" value={dailyForm.temperatureC} onChange={(e) => setDailyForm({ ...dailyForm, temperatureC: e.target.value })} className="rounded-lg border bg-white px-2 py-1.5" />
                             <input type="number" step="0.01" placeholder="Berat kg" value={dailyForm.weightKg} onChange={(e) => setDailyForm({ ...dailyForm, weightKg: e.target.value })} className="rounded-lg border bg-white px-2 py-1.5" />
                           </div>
@@ -2208,9 +2208,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <div className="space-y-4 text-xs">
                     <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/appointments/${overviewData.booking.id}/letters`, letterForm); await openBookingOverview(overviewData.booking.id); }} className="rounded-xl border p-4 space-y-2.5">
                       <h3 className="font-bold text-sm flex items-center gap-1.5"><FileCheck2 className="h-4 w-4 text-teal-700" /> Buat Surat / Formulir Persetujuan (Consent)</h3>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                         <select value={letterForm.letterType} onChange={(e) => setLetterForm({ ...letterForm, letterType: e.target.value as typeof letterForm.letterType })} className="rounded-lg border px-2.5 py-1.5"><option value="CONSENT">Surat Persetujuan (Consent)</option><option value="REFERRAL">Surat Rujukan</option><option value="CERTIFICATE">Surat Keterangan Sehat</option><option value="OTHER">Lainnya</option></select>
-                        <input required value={letterForm.title} onChange={(e) => setLetterForm({ ...letterForm, title: e.target.value })} className="col-span-2 rounded-lg border px-2.5 py-1.5" />
+                        <input required value={letterForm.title} onChange={(e) => setLetterForm({ ...letterForm, title: e.target.value })} className="rounded-lg border px-2.5 py-1.5 sm:col-span-2" />
                       </div>
                       <textarea required rows={3} value={letterForm.body} onChange={(e) => setLetterForm({ ...letterForm, body: e.target.value })} className="w-full rounded-lg border px-3 py-2" />
                       <button type="submit" className="rounded-lg bg-teal-700 px-4 py-1.5 font-semibold text-white">Simpan Surat</button>

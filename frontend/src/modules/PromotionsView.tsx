@@ -137,7 +137,7 @@ export const PromotionsView: React.FC<PromotionsViewProps> = ({ locations, servi
             <h2 className="font-bold text-sm">Buat Diskon Baru</h2>
             <input required placeholder="Nama Diskon *" value={discForm.name} onChange={(e) => setDiscForm({ ...discForm, name: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
             <input placeholder="Kode Promo (opsional)" value={discForm.code} onChange={(e) => setDiscForm({ ...discForm, code: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <select value={discForm.scope} onChange={(e) => setDiscForm({ ...discForm, scope: e.target.value })} className="rounded-xl border px-3 py-2 text-sm"><option value="PER_ORDER">Per Order</option><option value="PER_ITEM">Per Item</option></select>
               <select value={discForm.discountType} onChange={(e) => setDiscForm({ ...discForm, discountType: e.target.value })} className="rounded-xl border px-3 py-2 text-sm"><option value="PERCENTAGE">Persen (%)</option><option value="FIXED_AMOUNT">Nominal (Rp)</option></select>
             </div>
@@ -179,7 +179,7 @@ export const PromotionsView: React.FC<PromotionsViewProps> = ({ locations, servi
               <option value="">-- Kebijakan Paket (Opsional) --</option>
               {pkgPolicies.map((pol) => <option key={pol.id} value={pol.id}>{pol.name}</option>)}
             </select>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input type="number" min={0} placeholder="Harga" value={pkgForm.packagePrice} onChange={(e) => setPkgForm({ ...pkgForm, packagePrice: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
               <input type="number" min={1} placeholder="Sesi/Qty" value={pkgForm.quantity} onChange={(e) => setPkgForm({ ...pkgForm, quantity: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
               <input type="number" min={1} placeholder="Hari" value={pkgForm.validityDays} onChange={(e) => setPkgForm({ ...pkgForm, validityDays: Number(e.target.value) })} className="rounded-xl border px-3 py-2 text-sm" />
@@ -341,7 +341,7 @@ export const PromotionsView: React.FC<PromotionsViewProps> = ({ locations, servi
             <input type="checkbox" checked={promoSettings.expiryReminderEnabled} onChange={(e) => setPromoSettings({ ...promoSettings, expiryReminderEnabled: e.target.checked })} />
             Aktifkan pengingat otomatis sebelum paket pelanggan kedaluwarsa
           </label>
-          <div className="grid grid-cols-3 gap-2 text-sm">
+          <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
             <select value={promoSettings.expiryReminderChannel} onChange={(e) => setPromoSettings({ ...promoSettings, expiryReminderChannel: e.target.value })} className="rounded-xl border px-3 py-2">
               <option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="SMS">SMS</option><option value="IN_APP">In-App</option>
             </select>

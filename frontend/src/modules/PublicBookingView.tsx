@@ -208,7 +208,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({ slug }) =>
                 </select>
               </label>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-slate-700">
                   <span className="mb-1 flex items-center gap-1.5"><Calendar className="h-3.5 w-3.5 text-teal-700" /> Tanggal *</span>
                   <input type="date" required value={bookingDate} onChange={(e) => setBookingDate(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm" />

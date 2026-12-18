@@ -354,7 +354,7 @@ export const ScanCardOcrModal: React.FC<ScanCardOcrModalProps> = ({
 
           {/* KOLOM KANAN: FORM HASIL PARSING SIAP SIMPAN */}
           <form onSubmit={handleSave} className="space-y-2.5 lg:col-span-7">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <label className="font-semibold">
                 Jenis Kartu ID
                 <select value={form.idType} onChange={(e) => setForm({ ...form, idType: e.target.value })} className="mt-1 w-full rounded-xl border px-2.5 py-1.5 font-normal">
@@ -395,7 +395,7 @@ export const ScanCardOcrModal: React.FC<ScanCardOcrModalProps> = ({
                 Pekerjaan
                 <input value={form.occupation} onChange={(e) => setForm({ ...form, occupation: e.target.value })} className="mt-1 w-full rounded-xl border px-2.5 py-1.5 font-normal" />
               </label>
-              <label className="col-span-2 font-semibold">
+              <label className="font-semibold sm:col-span-2">
                 Alamat Jalan
                 <input value={form.streetLine} onChange={(e) => setForm({ ...form, streetLine: e.target.value })} className="mt-1 w-full rounded-xl border px-2.5 py-1.5 font-normal" />
               </label>
@@ -415,7 +415,7 @@ export const ScanCardOcrModal: React.FC<ScanCardOcrModalProps> = ({
                 Sekaligus Daftarkan Hewan Peliharaan Pertama (Sub-Akun)
               </label>
               {createPet && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input required={createPet} placeholder="Nama Hewan *" value={petName} onChange={(e) => setPetName(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5" />
                   <select value={petSpecies} onChange={(e) => setPetSpecies(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5">
                     <option value="Kucing">Kucing</option>

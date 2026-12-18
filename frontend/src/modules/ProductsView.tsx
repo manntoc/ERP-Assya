@@ -808,13 +808,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
                       <div className="flex items-center gap-2"><span className="font-bold text-teal-800">Rp {Number(pr.price).toLocaleString('id-ID')}</span><button type="button" onClick={async () => { await api.delete(`/products/${selectedProduct.id}/price-rules/${pr.id}`); await loadProductOverview(selectedProduct.id); }} className="text-rose-600">&times;</button></div>
                     </div>
                   ))}
-                  <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/products/${selectedProduct.id}/price-rules`, { ruleKind: priceRuleForm.ruleKind, locationId: priceRuleForm.ruleKind === 'LOCATION' ? (priceRuleForm.locationId || locations[0]?.id) : null, customerGroupId: priceRuleForm.ruleKind === 'CLIENT_GROUP' ? (priceRuleForm.customerGroupId || customerGroups[0]?.id) : null, minQty: priceRuleForm.ruleKind === 'QUANTITY' ? Number(priceRuleForm.minQty) : null, price: Number(priceRuleForm.price) }); await loadProductOverview(selectedProduct.id); }} className="grid grid-cols-12 gap-1.5">
-                    <select value={priceRuleForm.ruleKind} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, ruleKind: e.target.value as typeof priceRuleForm.ruleKind })} className="col-span-4 rounded-lg border px-2 py-1"><option value="LOCATION">Lokasi</option><option value="CLIENT_GROUP">Grup Klien</option><option value="QUANTITY">Kuantitas</option></select>
-                    {priceRuleForm.ruleKind === 'LOCATION' && <select value={priceRuleForm.locationId} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, locationId: e.target.value })} className="col-span-4 rounded-lg border px-2 py-1">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>}
-                    {priceRuleForm.ruleKind === 'CLIENT_GROUP' && <select value={priceRuleForm.customerGroupId || customerGroups[0]?.id || ''} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, customerGroupId: e.target.value })} className="col-span-4 rounded-lg border px-2 py-1">{customerGroups.map((cg) => <option key={cg.id} value={cg.id}>{cg.name}</option>)}</select>}
-                    {priceRuleForm.ruleKind === 'QUANTITY' && <input type="number" min={1} placeholder="Min" value={priceRuleForm.minQty} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, minQty: e.target.value })} className="col-span-4 rounded-lg border px-2 py-1" />}
-                    <input type="number" min={0} value={priceRuleForm.price} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, price: e.target.value })} className="col-span-2 rounded-lg border px-2 py-1" />
-                    <button type="submit" className="col-span-2 rounded-lg bg-teal-700 py-1 font-semibold text-white">+ Harga</button>
+                  <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/products/${selectedProduct.id}/price-rules`, { ruleKind: priceRuleForm.ruleKind, locationId: priceRuleForm.ruleKind === 'LOCATION' ? (priceRuleForm.locationId || locations[0]?.id) : null, customerGroupId: priceRuleForm.ruleKind === 'CLIENT_GROUP' ? (priceRuleForm.customerGroupId || customerGroups[0]?.id) : null, minQty: priceRuleForm.ruleKind === 'QUANTITY' ? Number(priceRuleForm.minQty) : null, price: Number(priceRuleForm.price) }); await loadProductOverview(selectedProduct.id); }} className="grid grid-cols-1 gap-1.5 sm:grid-cols-12">
+                    <select value={priceRuleForm.ruleKind} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, ruleKind: e.target.value as typeof priceRuleForm.ruleKind })} className="rounded-lg border px-2 py-1 sm:col-span-4"><option value="LOCATION">Lokasi</option><option value="CLIENT_GROUP">Grup Klien</option><option value="QUANTITY">Kuantitas</option></select>
+                    {priceRuleForm.ruleKind === 'LOCATION' && <select value={priceRuleForm.locationId} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, locationId: e.target.value })} className="rounded-lg border px-2 py-1 sm:col-span-4">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>}
+                    {priceRuleForm.ruleKind === 'CLIENT_GROUP' && <select value={priceRuleForm.customerGroupId || customerGroups[0]?.id || ''} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, customerGroupId: e.target.value })} className="rounded-lg border px-2 py-1 sm:col-span-4">{customerGroups.map((cg) => <option key={cg.id} value={cg.id}>{cg.name}</option>)}</select>}
+                    {priceRuleForm.ruleKind === 'QUANTITY' && <input type="number" min={1} placeholder="Min" value={priceRuleForm.minQty} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, minQty: e.target.value })} className="rounded-lg border px-2 py-1 sm:col-span-4" />}
+                    <input type="number" min={0} value={priceRuleForm.price} onChange={(e) => setPriceRuleForm({ ...priceRuleForm, price: e.target.value })} className="rounded-lg border px-2 py-1 sm:col-span-2" />
+                    <button type="submit" className="rounded-lg bg-teal-700 py-1 font-semibold text-white sm:col-span-2">+ Harga</button>
                   </form>
                 </div>
               </div>
@@ -964,11 +964,11 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
           <form onSubmit={async (e) => { e.preventDefault(); if (!liveConnected) return; const payload = { ...bundleForm, categoryId: bundleForm.categoryId || null, locationId: bundleForm.locationId || null, additionalPriceGroups: bundleForm.additionalPriceGroups.filter((g) => g.groupName.trim()).map((g) => ({ groupName: g.groupName.trim(), customerGroupId: g.customerGroupId || null, locationId: g.locationId || null, minQty: Number(g.minQty || 1), price: Number(g.price || 0) })), items: bundleForm.items.filter((i) => i.itemRefId) }; if (editingBundleId) await api.put(`/product-bundles/${editingBundleId}`, payload); else await api.post('/product-bundles', payload); setEditingBundleId(null); setBundleForm({ name: '', bundleType: 'REGULAR', categoryId: '', locationId: locations[0]?.id ?? '', bundlePrice: 120000, additionalPriceGroups: [], status: 'ACTIVE', items: [{ itemKind: 'PRODUCT', itemRefId: products[0]?.id ?? '', quantity: 1 }] }); await loadSubmodules(); }} className="space-y-3 rounded-2xl border bg-white p-5 lg:col-span-5 text-xs" style={{ borderColor: 'var(--border-default)' }}>
             <div className="flex items-center justify-between"><h2 className="font-bold text-sm">{editingBundleId ? 'Edit Bundel' : 'Buat Bundel / Obat Racik'}</h2>{editingBundleId && <button type="button" onClick={() => setEditingBundleId(null)} className="text-slate-500 underline">Batal</button>}</div>
             <input required placeholder="Nama Bundel *" value={bundleForm.name} onChange={(e) => setBundleForm({ ...bundleForm, name: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <select disabled={!!editingBundleId} value={bundleForm.bundleType} onChange={(e) => setBundleForm({ ...bundleForm, bundleType: e.target.value })} className="rounded-xl border px-3 py-2 disabled:bg-slate-100"><option value="REGULAR">Bundel Reguler</option><option value="COMPOUND_MED">Obat Racik</option><option value="SERVICE_BUNDLE">Bundel Servis</option></select>
               <select value={bundleForm.status} onChange={(e) => setBundleForm({ ...bundleForm, status: e.target.value as 'DRAFT' | 'ACTIVE' | 'INACTIVE' })} className="rounded-xl border px-3 py-2"><option value="ACTIVE">Aktif</option><option value="DRAFT">Draf</option><option value="INACTIVE">Nonaktif</option></select>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <select value={bundleForm.locationId} onChange={(e) => setBundleForm({ ...bundleForm, locationId: e.target.value })} className="rounded-xl border px-3 py-2"><option value="">-- Semua Lokasi --</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
               <input type="number" min={0} placeholder="Harga Bundel" value={bundleForm.bundlePrice} onChange={(e) => setBundleForm({ ...bundleForm, bundlePrice: Number(e.target.value) })} className="rounded-xl border px-3 py-2" />
             </div>
@@ -980,13 +980,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
               <div className="flex items-center justify-between font-semibold"><span>Kelompok Harga Tambahan</span><button type="button" onClick={() => setBundleForm({ ...bundleForm, additionalPriceGroups: [...bundleForm.additionalPriceGroups, { groupName: `Grup ${bundleForm.additionalPriceGroups.length + 1}`, customerGroupId: '', locationId: '', minQty: 2, price: Math.round(bundleForm.bundlePrice * 0.9) }] })} className="inline-flex items-center gap-1 text-indigo-700"><Plus className="h-3 w-3" /> + Kelompok</button></div>
               {bundleForm.additionalPriceGroups.map((grp, idx) => (
                 <div key={idx} className="rounded-xl border bg-slate-50/70 p-2 space-y-1.5">
-                  <div className="flex gap-1.5">
-                    <input placeholder="Nama Kelompok *" value={grp.groupName} onChange={(e) => { const n = [...bundleForm.additionalPriceGroups]; n[idx].groupName = e.target.value; setBundleForm({ ...bundleForm, additionalPriceGroups: n }); }} className="flex-1 rounded-lg border bg-white px-2 py-1" />
+                  <div className="flex flex-wrap gap-1.5">
+                    <input placeholder="Nama Kelompok *" value={grp.groupName} onChange={(e) => { const n = [...bundleForm.additionalPriceGroups]; n[idx].groupName = e.target.value; setBundleForm({ ...bundleForm, additionalPriceGroups: n }); }} className="min-w-[120px] flex-1 rounded-lg border bg-white px-2 py-1" />
                     <input type="number" min={1} placeholder="Min Qty" value={grp.minQty} onChange={(e) => { const n = [...bundleForm.additionalPriceGroups]; n[idx].minQty = Number(e.target.value); setBundleForm({ ...bundleForm, additionalPriceGroups: n }); }} className="w-16 rounded-lg border bg-white px-2 py-1" />
                     <input type="number" min={0} placeholder="Harga" value={grp.price} onChange={(e) => { const n = [...bundleForm.additionalPriceGroups]; n[idx].price = Number(e.target.value); setBundleForm({ ...bundleForm, additionalPriceGroups: n }); }} className="w-24 rounded-lg border bg-white px-2 py-1" />
                     <button type="button" onClick={() => setBundleForm({ ...bundleForm, additionalPriceGroups: bundleForm.additionalPriceGroups.filter((_, i) => i !== idx) })} className="text-rose-600 px-1"><X className="h-3.5 w-3.5" /></button>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     <select value={grp.customerGroupId} onChange={(e) => { const n = [...bundleForm.additionalPriceGroups]; n[idx].customerGroupId = e.target.value; setBundleForm({ ...bundleForm, additionalPriceGroups: n }); }} className="rounded-lg border bg-white px-2 py-1"><option value="">Semua Grup Klien</option>{customerGroups.map((cg) => <option key={cg.id} value={cg.id}>{cg.name}</option>)}</select>
                     <select value={grp.locationId} onChange={(e) => { const n = [...bundleForm.additionalPriceGroups]; n[idx].locationId = e.target.value; setBundleForm({ ...bundleForm, additionalPriceGroups: n }); }} className="rounded-lg border bg-white px-2 py-1"><option value="">Semua Lokasi</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
                   </div>
@@ -1064,11 +1064,11 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
             <select value={restockForm.deliveryAgentId} onChange={(e) => setRestockForm({ ...restockForm, deliveryAgentId: e.target.value })} className="w-full rounded-xl border px-3 py-2"><option value="">-- Mitra Pengiriman --</option>{deliveryAgents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
             <input placeholder="No. Resi / Tracking (Opsional)" value={restockForm.trackingNumber} onChange={(e) => setRestockForm({ ...restockForm, trackingNumber: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
             <select value={restockForm.productId || products[0]?.id} onChange={(e) => setRestockForm({ ...restockForm, productId: e.target.value })} className="w-full rounded-xl border px-3 py-2">{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <select value={restockForm.reasonType} onChange={(e) => setRestockForm({ ...restockForm, reasonType: e.target.value })} className="rounded-xl border px-3 py-2"><option value="SCHEDULED">Terjadwal</option><option value="UNEXPECTED_LOW_STOCK">Stok rendah tak terduga</option></select>
               <select value={restockForm.status} onChange={(e) => setRestockForm({ ...restockForm, status: e.target.value as 'DRAFT' | 'ORDERED' })} className="rounded-xl border px-3 py-2"><option value="ORDERED">Tertunda (Kirim)</option><option value="DRAFT">Simpan Draf</option></select>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input type="number" min={1} placeholder="Qty" value={restockForm.orderedQty} onChange={(e) => setRestockForm({ ...restockForm, orderedQty: Number(e.target.value) })} className="rounded-xl border px-3 py-2" />
               <input type="number" min={0} placeholder="Harga Beli" value={restockForm.unitCost} onChange={(e) => setRestockForm({ ...restockForm, unitCost: Number(e.target.value) })} className="rounded-xl border px-3 py-2" />
             </div>
@@ -1089,7 +1089,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
               <button type="button" onClick={() => { const ro = restocks.find((x) => x.id === restockOverview.order.id); if (ro) openGoodsInWizard(ro); }} className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white">Proses Stok</button>
             )}
           </div>
-          <div className="inline-flex rounded-xl border bg-white p-1 text-xs font-semibold">
+          <div className="inline-flex flex-wrap rounded-xl border bg-white p-1 text-xs font-semibold">
             {([['overview', 'Gambaran'], ['notes', 'Catatan'], ['history', 'Histori']] as const).map(([k, lbl]) => (
               <button key={k} type="button" onClick={() => { setRestockOverviewTab(k); setHashRoute(k === 'overview' ? `/Product/Restock/Overview/${restockOverview.order.id}` : `/Product/Restock/Overview/${restockOverview.order.id}?tab=${k}`); }} className="rounded-lg px-3 py-1.5" style={restockOverviewTab === k ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : undefined}>{lbl}</button>
             ))}
@@ -1489,8 +1489,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
             )}
 
             {modalTab === 'detail' && (
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="col-span-2 flex items-center gap-4">
+              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                <div className="flex flex-wrap items-center gap-4 sm:col-span-2">
                   <span className="font-semibold text-slate-600">Tipe Produk:</span>
                   <label className="inline-flex items-center gap-1.5"><input type="radio" disabled={!!editing} checked={form.productType === 'STANDARD'} onChange={() => setForm({ ...form, productType: 'STANDARD' })} /> Standar</label>
                   <label className="inline-flex items-center gap-1.5"><input type="radio" disabled={!!editing} checked={form.productType === 'GROUP'} onChange={() => setForm({ ...form, productType: 'GROUP' })} /> Grup Varian</label>
@@ -1500,7 +1500,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
                 <div><label className="font-semibold">{form.productType === 'GROUP' ? 'Awalan SKU *' : 'SKU *'}</label><input required value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></div>
                 <div><label className="font-semibold">Suplier</label><select value={form.defaultSupplierId} onChange={(e) => setForm({ ...form, defaultSupplierId: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"><option value="">-- Tanpa Suplier --</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
                 {form.productType === 'GROUP' && (
-                  <div className="col-span-2 rounded-xl bg-indigo-50/70 p-3 space-y-2">
+                  <div className="space-y-2 rounded-xl bg-indigo-50/70 p-3 sm:col-span-2">
                     <div><label className="font-semibold">Opsi Varian (pisahkan koma)</label><input placeholder="S, M, L" value={form.variantOptionsText} onChange={(e) => setForm({ ...form, variantOptionsText: e.target.value })} className="mt-1 w-full rounded-xl border bg-white px-3 py-2 text-sm" /></div>
                     {!editing && <label className="inline-flex items-center gap-1.5 font-semibold text-indigo-800"><input type="checkbox" checked={form.generateVariants} onChange={(e) => setForm({ ...form, generateVariants: e.target.checked })} /> Buat produk varian anak otomatis saat disimpan</label>}
                   </div>
@@ -1516,16 +1516,16 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
 
             {modalTab === 'rx' && (
               <div className="space-y-3 text-xs">
-                <div className="flex gap-4">{([['NONE', 'Tanpa peresepan obat'], ['BASIC', 'Dasar'], ['DOSAGE', 'Dosis']] as const).map(([val, lbl]) => <label key={val} className="inline-flex items-center gap-1.5 font-semibold"><input type="radio" checked={form.prescriptionMode === val} onChange={() => setForm({ ...form, prescriptionMode: val })} /> {lbl}</label>)}</div>
+                <div className="flex flex-wrap gap-4">{([['NONE', 'Tanpa peresepan obat'], ['BASIC', 'Dasar'], ['DOSAGE', 'Dosis']] as const).map(([val, lbl]) => <label key={val} className="inline-flex items-center gap-1.5 font-semibold"><input type="radio" checked={form.prescriptionMode === val} onChange={() => setForm({ ...form, prescriptionMode: val })} /> {lbl}</label>)}</div>
                 {form.prescriptionMode !== 'NONE' && (
                   <div className="space-y-3 rounded-xl border bg-slate-50 p-3">
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={form.rxAutoAppear} onChange={(e) => setForm({ ...form, rxAutoAppear: e.target.checked })} /> Muncul otomatis di booking</label>
                       <label className="inline-flex items-center gap-1.5 text-rose-700 font-semibold"><input type="checkbox" checked={form.isPsychotropic} onChange={(e) => setForm({ ...form, isPsychotropic: e.target.checked })} /> Zat Psikotropika</label>
                       <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={form.rxRoundWhole} onChange={(e) => setForm({ ...form, rxRoundWhole: e.target.checked })} /> Bulatkan utuh</label>
                       <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={form.rxExcludeFromBook} onChange={(e) => setForm({ ...form, rxExcludeFromBook: e.target.checked })} /> Kecualikan dari Buku Resep</label>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <div><label>Tipe Unit</label><input value={form.unitName} onChange={(e) => setForm({ ...form, unitName: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" /></div>
                       <div><label>Unit per Paket</label><input type="number" min={1} value={form.unitsPerPackage} onChange={(e) => setForm({ ...form, unitsPerPackage: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" /></div>
                       {form.prescriptionMode === 'DOSAGE' && <div><label>Konsentrasi</label><input value={form.concentration} onChange={(e) => setForm({ ...form, concentration: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" /></div>}
@@ -1556,13 +1556,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
 
             {modalTab === 'shipping' && (
               <div className="space-y-3 text-xs">
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div><label>Berat (kg)</label><input type="number" step="0.01" value={form.weightKg} onChange={(e) => setForm({ ...form, weightKg: e.target.value })} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></div>
                   <div><label>Panjang (cm)</label><input type="number" value={form.lengthCm} onChange={(e) => setForm({ ...form, lengthCm: e.target.value })} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></div>
                   <div><label>Lebar (cm)</label><input type="number" value={form.widthCm} onChange={(e) => setForm({ ...form, widthCm: e.target.value })} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></div>
                   <div><label>Tinggi (cm)</label><input type="number" value={form.heightCm} onChange={(e) => setForm({ ...form, heightCm: e.target.value })} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 border-t pt-3">
+                <div className="grid grid-cols-1 gap-2 border-t pt-3 sm:grid-cols-2">
                   <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={form.allowClientBuy} onChange={(e) => setForm({ ...form, allowClientBuy: e.target.checked })} /> Izinkan klien membeli produk ini</label>
                   <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={form.allowOnlineBuy} onChange={(e) => setForm({ ...form, allowOnlineBuy: e.target.checked })} /> Izinkan beli secara online</label>
                   <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={form.allowBackorder} onChange={(e) => setForm({ ...form, allowBackorder: e.target.checked })} /> Boleh beli meski stok habis</label>
@@ -1571,9 +1571,9 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
                   <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={form.createBookingReminder} onChange={(e) => setForm({ ...form, createBookingReminder: e.target.checked })} /> Buat pengingat booking</label>
                 </div>
                 {form.createBookingReminder && (
-                  <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3">
+                  <div className="grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
                     <div><label>Hari Pengingat</label><input type="number" min={1} value={form.reminderDays} onChange={(e) => setForm({ ...form, reminderDays: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" /></div>
-                    <div className="col-span-2"><label>Pesan Pengingat</label><input placeholder="Waktunya kontrol / isi ulang obat" value={form.reminderMessage} onChange={(e) => setForm({ ...form, reminderMessage: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" /></div>
+                    <div className="sm:col-span-2"><label>Pesan Pengingat</label><input placeholder="Waktunya kontrol / isi ulang obat" value={form.reminderMessage} onChange={(e) => setForm({ ...form, reminderMessage: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" /></div>
                   </div>
                 )}
               </div>
@@ -1618,13 +1618,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
       {/* GOODS-IN WIZARD MODAL */}
       {goodsInOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form onSubmit={handleGoodsInSubmit} className="w-full max-w-2xl space-y-4 rounded-2xl border bg-white p-6">
+          <form onSubmit={handleGoodsInSubmit} className="max-h-[92vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border bg-white p-4 sm:p-6">
             <div className="flex items-center justify-between border-b pb-3"><h2 className="text-base font-bold">Proses Stok Masuk (Goods-In): {goodsInOrder.restockNumber}</h2><button type="button" onClick={() => setGoodsInOrder(null)}><X className="h-4 w-4" /></button></div>
             <div className="space-y-3 text-xs">
               {goodsInLines.map((l, idx) => (
                 <div key={l.restockItemId} className="rounded-xl border bg-slate-50 p-3 space-y-2">
                   <div className="font-bold text-sm">{l.productName} <span className="text-xs font-normal text-slate-500">(Dipesan: {l.orderedQty}, Sudah diterima: {l.alreadyReceived})</span></div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <div><label>Terima</label><input type="number" min={0} value={l.receivedQty} onChange={(e) => { const n = [...goodsInLines]; n[idx].receivedQty = e.target.value; setGoodsInLines(n); }} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1" /></div>
                     <div><label>Tolak</label><input type="number" min={0} value={l.rejectedQty} onChange={(e) => { const n = [...goodsInLines]; n[idx].rejectedQty = e.target.value; setGoodsInLines(n); }} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1" /></div>
                     <div><label>Batal</label><input type="number" min={0} value={l.cancelledQty} onChange={(e) => { const n = [...goodsInLines]; n[idx].cancelledQty = e.target.value; setGoodsInLines(n); }} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1" /></div>
@@ -1658,9 +1658,9 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
       {/* HISTORY CHANGE DIFF MODAL */}
       {diffHistory && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg space-y-3 rounded-2xl border bg-white p-6 text-xs">
+          <div className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl border bg-white p-4 sm:p-6 text-xs">
             <div className="flex items-center justify-between border-b pb-2"><h2 className="text-base font-bold">Detail Perubahan ({diffHistory.action})</h2><button type="button" onClick={() => setDiffHistory(null)}><X className="h-4 w-4" /></button></div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div><div className="font-bold text-slate-600 mb-1">Sebelum</div><pre className="overflow-x-auto rounded-xl bg-slate-50 p-2.5 text-[11px]">{JSON.stringify(diffHistory.beforeState, null, 2)}</pre></div>
               <div><div className="font-bold text-teal-800 mb-1">Sesudah</div><pre className="overflow-x-auto rounded-xl bg-teal-50/50 p-2.5 text-[11px]">{JSON.stringify(diffHistory.afterState, null, 2)}</pre></div>
             </div>
@@ -1801,7 +1801,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
                 setRestockWizardOpen(false);
                 await loadSubmodules();
               }} className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div><label className="font-semibold">Lokasi Cabang *</label><select value={wizardMeta.locationId || locations[0]?.id} onChange={(e) => setWizardMeta({ ...wizardMeta, locationId: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>
                   <div><label className="font-semibold">Suplier</label><select value={wizardMeta.supplierId} onChange={(e) => setWizardMeta({ ...wizardMeta, supplierId: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2"><option value="">-- Pilih Suplier --</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
                   <div><label className="font-semibold">Mitra Pengiriman</label><select value={wizardMeta.deliveryAgentId} onChange={(e) => setWizardMeta({ ...wizardMeta, deliveryAgentId: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2"><option value="">-- Mitra Pengiriman --</option>{deliveryAgents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
