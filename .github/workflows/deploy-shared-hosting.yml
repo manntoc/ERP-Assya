@@ -107,6 +107,47 @@ jobs:
             exit 1
           fi
 
+          echo "Cek apakah remote .htaccess di cPanel memiliki blok MultiPHP AddHandler..."
+          preserve_script=$(mktemp)
+          python3 - << 'PYPRESERVE' > "$preserve_script"
+          import os
+          def q(s: str) -> str:
+              return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+          server = os.environ['FTP_SERVER'].strip()
+          user = os.environ['FTP_USERNAME'].strip()
+          pw = os.environ['FTP_PASSWORD'].rstrip('\r\n')
+          pub_dir = (os.environ.get('FTP_PUBLIC_DIR') or '/public_html').strip().rstrip('/')
+          print('\n'.join([
+              'set cmd:fail-exit no',
+              'set dns:order "inet"',
+              'set net:timeout 20',
+              'set ftp:passive-mode yes',
+              'set ftp:ssl-allow yes',
+              'set ftp:ssl-force yes',
+              'set ftp:ssl-protect-data yes',
+              'set ssl:verify-certificate no',
+              f'open -u {q(user)},{q(pw)} {q(server)}',
+              f'get {q(pub_dir + "/.htaccess")} -o /tmp/remote_cpanel_htaccess',
+              'bye',
+          ]))
+          PYPRESERVE
+          lftp -f "$preserve_script" >/dev/null 2>&1 || true
+          rm -f "$preserve_script"
+
+          if [ -f /tmp/remote_cpanel_htaccess ]; then
+            python3 - << 'PYMERGE'
+          import re
+          remote = open('/tmp/remote_cpanel_htaccess', 'r', encoding='utf-8', errors='ignore').read()
+          m = re.search(r'(# php -- BEGIN cPanel-generated handler.*?# php -- END cPanel-generated handler[^\n]*)', remote, re.S)
+          extra = m.group(1).strip() if m else '\n'.join([ln for ln in remote.splitlines() if 'AddHandler' in ln or 'AddType application/x-httpd-' in ln]).strip()
+          if extra:
+              with open('deploy-stage/public_html/.htaccess', 'a', encoding='utf-8') as f:
+                  f.write('\n\n' + extra + '\n')
+              print('MultiPHP handler cPanel dipertahankan pada .htaccess.')
+          PYMERGE
+            rm -f /tmp/remote_cpanel_htaccess
+          fi
+
           lftp_script=$(mktemp)
           python3 - << 'PYEOF' > "$lftp_script"
           import os

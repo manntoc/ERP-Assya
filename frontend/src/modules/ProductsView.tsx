@@ -48,7 +48,7 @@ interface ProductsViewProps {
   onDelete: (id: string) => Promise<void>;
 }
 
-type ProdTab = 'catalog' | 'categories' | 'bundles' | 'pricing' | 'restock' | 'batches' | 'ledger' | 'suppliers' | 'rx' | 'settings';
+type ProdTab = 'catalog' | 'categories' | 'bundles' | 'pricing' | 'restock' | 'opname' | 'transfers' | 'batches' | 'ledger' | 'suppliers' | 'rx' | 'settings';
 type OverviewTab = 'overview' | 'notes' | 'lots' | 'ledger' | 'history';
 type FormModalTab = 'detail' | 'rx' | 'desc' | 'media' | 'shipping';
 
@@ -69,6 +69,9 @@ interface RxRow { id: string; rxNumber: string; customerName: string; patientNam
 interface ProductNoteRow { id: string; category: string; content: string; author_name: string | null; created_at: string; }
 interface HistoryRow { id: string; action: string; entityType: string; beforeState: Record<string, unknown> | null; afterState: Record<string, unknown> | null; actorName: string; createdAt: string; }
 interface CustomerGroupOption { id: string; name: string; }
+interface StockOpnameItemRow { id: string; productId: string; productName: string; sku: string; unitName: string; systemQty: number; countedQty: number | null; varianceQty: number; unitCost: number; reasonNotes: string | null; }
+interface StockOpnameSessionRow { id: string; opnameNumber: string; locationId: string; locationName: string; title: string; scheduledDate: string; status: string; notes: string | null; finalizedAt: string | null; itemsCount: number; varianceItemsCount: number; items: StockOpnameItemRow[]; }
+interface StockTransferOrderRow { id: string; transferNumber: string; sourceLocationId: string; sourceLocationName: string; targetLocationId: string; targetLocationName: string; status: string; notes: string | null; shippedAt: string | null; receivedAt: string | null; createdAt: string; items: Array<{ id: string; productId: string; productName: string; sku: string; unitName: string; requestedQty: number; shippedQty: number; receivedQty: number; batchNumber: string | null }>; }
 
 interface ProductOverviewData {
   locationStocks: Array<{ id: string; location_id: string; location_name: string; qty_on_hand: number; qty_reserved: number }>;
@@ -235,12 +238,18 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
   const [agentForm, setAgentForm] = useState({ name: '', contactPhone: '', trackingUrlTpl: '' });
   const [prodSettings, setProdSettings] = useState<ProductSettingsState>({ requireClickToViewCost: true, restrictCostToSecurityGroups: true, requireStaffSignatureOnRx: true, allowNegativeStock: false });
   const [settingsSavedMsg, setSettingsSavedMsg] = useState<string | null>(null);
+  const [opnames, setOpnames] = useState<StockOpnameSessionRow[]>([]);
+  const [activeOpnameId, setActiveOpnameId] = useState<string | null>(null);
+  const [opnameForm, setOpnameForm] = useState({ locationId: locations[0]?.id ?? '', title: 'Stock Opname Bulanan', scheduledDate: new Date().toISOString().slice(0, 10), notes: '' });
+  const [opnameEdits, setOpnameEdits] = useState<Record<string, { countedQty: string; reasonNotes: string }>>({});
+  const [transfers, setTransfers] = useState<StockTransferOrderRow[]>([]);
+  const [trfForm, setTrfForm] = useState({ sourceLocationId: locations[0]?.id ?? '', targetLocationId: locations[1]?.id ?? locations[0]?.id ?? '', productId: products[0]?.id ?? '', requestedQty: '5', batchNumber: '', notes: '' });
 
   const selectedProduct = products.find((p) => p.id === selectedProductId) ?? null;
 
   const loadSubmodules = async () => {
     if (!liveConnected) return;
-    const [sups, bnds, vols, rsts, bchs, ldg, rxs, cats, agts, stg, cgrps] = await Promise.all([
+    const [sups, bnds, vols, rsts, bchs, ldg, rxs, cats, agts, stg, cgrps, opns, trfs] = await Promise.all([
       api.get<SupplierRow[]>('/suppliers'),
       api.get<BundleRow[]>('/product-bundles'),
       api.get<VolumeRuleRow[]>('/volume-pricing'),
@@ -252,6 +261,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
       api.get<DeliveryAgentRow[]>('/delivery-agents'),
       api.get<ProductSettingsState>('/product-settings'),
       api.get<CustomerGroupOption[]>('/customer-groups'),
+      api.get<StockOpnameSessionRow[]>('/stock-opnames'),
+      api.get<StockTransferOrderRow[]>('/stock-transfers'),
     ]);
     setSuppliers(sups);
     setBundles(bnds);
@@ -264,6 +275,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
     setDeliveryAgents(agts);
     setProdSettings(stg);
     setCustomerGroups(cgrps);
+    setOpnames(opns);
+    setTransfers(trfs);
   };
 
   const loadProductOverview = async (productId: string) => {
@@ -622,6 +635,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
             ['bundles', 'Bundel & Racik', <Boxes className="h-3.5 w-3.5" />],
             ['pricing', 'Harga Bertingkat', <Layers className="h-3.5 w-3.5" />],
             ['restock', 'Pengisian Stok', <Warehouse className="h-3.5 w-3.5" />],
+            ['opname', 'Stock Opname', <Columns3 className="h-3.5 w-3.5" />],
+            ['transfers', 'Transfer Cabang', <ArrowRightLeft className="h-3.5 w-3.5" />],
             ['batches', 'Batch & Expiry', <AlertTriangle className="h-3.5 w-3.5" />],
             ['ledger', 'Buku Besar Stok', <BookOpenCheck className="h-3.5 w-3.5" />],
             ['suppliers', 'Suplier', <Truck className="h-3.5 w-3.5" />],
@@ -1181,6 +1196,252 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
             <input required placeholder="Aturan Pakai" value={rxForm.dosageInstruction} onChange={(e) => setRxForm({ ...rxForm, dosageInstruction: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
             <button type="submit" className="w-full rounded-xl bg-teal-700 py-2 text-xs font-semibold text-white">Simpan Draf Resep</button>
           </form>
+        </div>
+      )}
+
+      {/* JALUR 5: STOCK OPNAME SESSIONS */}
+      {tab === 'opname' && (
+        <div className="space-y-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!liveConnected) return;
+              const loc = opnameForm.locationId || locations[0]?.id;
+              if (!loc) return;
+              const res = await api.post<{ id: string }>('/stock-opnames', { ...opnameForm, locationId: loc });
+              await loadSubmodules();
+              setActiveOpnameId(res.id);
+            }}
+            className="grid grid-cols-1 gap-3 rounded-2xl border bg-white p-5 sm:grid-cols-4 text-xs"
+            style={{ borderColor: 'var(--border-default)' }}
+          >
+            <select value={opnameForm.locationId || locations[0]?.id} onChange={(e) => setOpnameForm({ ...opnameForm, locationId: e.target.value })} className="rounded-xl border px-3 py-2">
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+            <input required placeholder="Judul Sesi Opname *" value={opnameForm.title} onChange={(e) => setOpnameForm({ ...opnameForm, title: e.target.value })} className="rounded-xl border px-3 py-2" />
+            <input type="date" required value={opnameForm.scheduledDate} onChange={(e) => setOpnameForm({ ...opnameForm, scheduledDate: e.target.value })} className="rounded-xl border px-3 py-2" />
+            <button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800">+ Mulai Sesi Stock Opname</button>
+          </form>
+
+          <div className="space-y-4">
+            {opnames.map((op) => {
+              const isOpen = activeOpnameId === op.id || (!activeOpnameId && opnames[0]?.id === op.id);
+              return (
+                <div key={op.id} className="rounded-2xl border bg-white p-5 space-y-3" style={{ borderColor: 'var(--border-default)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono font-bold text-sm text-teal-800">{op.opnameNumber}</span>
+                      <span className="ml-2 font-bold text-sm">{op.title}</span>
+                      <span className="ml-2 text-xs text-slate-500">({op.locationName} • {op.scheduledDate})</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs">
+                      <StatusPill status={op.status === 'COMPLETED' ? 'ACTIVE' : 'PENDING'} customLabel={op.status} />
+                      <button type="button" onClick={() => setActiveOpnameId(isOpen ? null : op.id)} className="rounded-lg border px-2.5 py-1 font-semibold">
+                        {isOpen ? 'Tutup Rincian' : `Buka (${op.itemsCount} Item)`}
+                      </button>
+                      <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-semibold"><Printer className="h-3 w-3" /> Berita Acara</button>
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div className="space-y-3">
+                      <div className="overflow-x-auto rounded-xl border">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b bg-slate-50 uppercase text-slate-500">
+                            <tr><th className="px-3 py-2">Produk</th><th className="px-3 py-2 text-right">Stok Sistem</th><th className="px-3 py-2 text-right">Hitung Fisik</th><th className="px-3 py-2 text-right">Selisih</th><th className="px-3 py-2">Alasan Selisih</th></tr>
+                          </thead>
+                          <tbody className="divide-y">
+                            {op.items.map((it) => {
+                              const draft = opnameEdits[`${op.id}_${it.productId}`];
+                              const countedVal = draft ? draft.countedQty : String(it.countedQty ?? it.systemQty);
+                              const variance = Number(countedVal || 0) - it.systemQty;
+                              return (
+                                <tr key={it.id}>
+                                  <td className="px-3 py-2 font-semibold">{it.productName} <span className="font-mono text-[10px] text-slate-400">({it.sku})</span></td>
+                                  <td className="px-3 py-2 text-right tabular-nums">{it.systemQty} {it.unitName}</td>
+                                  <td className="px-3 py-2 text-right">
+                                    {op.status === 'IN_PROGRESS' ? (
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        step="0.01"
+                                        value={countedVal}
+                                        onChange={(e) => setOpnameEdits((prev) => ({ ...prev, [`${op.id}_${it.productId}`]: { countedQty: e.target.value, reasonNotes: draft?.reasonNotes ?? (it.reasonNotes || '') } }))}
+                                        className="w-24 rounded-lg border px-2 py-1 text-right tabular-nums"
+                                      />
+                                    ) : (
+                                      <span className="tabular-nums font-bold">{it.countedQty}</span>
+                                    )}
+                                  </td>
+                                  <td className={`px-3 py-2 text-right tabular-nums font-bold ${variance < 0 ? 'text-rose-700' : variance > 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
+                                    {variance > 0 ? `+${variance}` : variance}
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    {op.status === 'IN_PROGRESS' ? (
+                                      <input
+                                        placeholder="Keterangan selisih..."
+                                        value={draft ? draft.reasonNotes : (it.reasonNotes || '')}
+                                        onChange={(e) => setOpnameEdits((prev) => ({ ...prev, [`${op.id}_${it.productId}`]: { countedQty: countedVal, reasonNotes: e.target.value } }))}
+                                        className="w-full rounded-lg border px-2 py-1"
+                                      />
+                                    ) : (
+                                      <span className="text-slate-600">{it.reasonNotes || '-'}</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {op.status === 'IN_PROGRESS' && (
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const payloadItems = op.items.map((it) => {
+                                const draft = opnameEdits[`${op.id}_${it.productId}`];
+                                return {
+                                  productId: it.productId,
+                                  countedQty: Number(draft ? draft.countedQty : (it.countedQty ?? it.systemQty)),
+                                  reasonNotes: draft ? draft.reasonNotes : it.reasonNotes,
+                                };
+                              });
+                              await api.put(`/stock-opnames/${op.id}/counts`, { items: payloadItems });
+                              await loadSubmodules();
+                            }}
+                            className="rounded-xl border border-teal-700 px-4 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-50"
+                          >
+                            Simpan Hitungan Fisik
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const payloadItems = op.items.map((it) => {
+                                const draft = opnameEdits[`${op.id}_${it.productId}`];
+                                return {
+                                  productId: it.productId,
+                                  countedQty: Number(draft ? draft.countedQty : (it.countedQty ?? it.systemQty)),
+                                  reasonNotes: draft ? draft.reasonNotes : it.reasonNotes,
+                                };
+                              });
+                              await api.put(`/stock-opnames/${op.id}/counts`, { items: payloadItems });
+                              await api.postIdempotent(`/stock-opnames/${op.id}/finalize`);
+                              await onRefresh();
+                              await loadSubmodules();
+                            }}
+                            className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                          >
+                            Posting &amp; Sesuaikan Stok
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {opnames.length === 0 && <div className="rounded-2xl border border-dashed bg-white p-8 text-center text-xs text-slate-400">Belum ada sesi Stock Opname terjadwal.</div>}
+          </div>
+        </div>
+      )}
+
+      {/* JALUR 5: MULTI-STAGE INTER-BRANCH STOCK TRANSFERS */}
+      {tab === 'transfers' && (
+        <div className="space-y-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!liveConnected) return;
+              const src = trfForm.sourceLocationId || locations[0]?.id;
+              const dst = trfForm.targetLocationId || locations[1]?.id;
+              const prd = trfForm.productId || products[0]?.id;
+              if (!src || !dst || !prd || src === dst) return;
+              await api.post('/stock-transfers', {
+                sourceLocationId: src,
+                targetLocationId: dst,
+                notes: trfForm.notes || null,
+                items: [{ productId: prd, requestedQty: Number(trfForm.requestedQty), batchNumber: trfForm.batchNumber || null }],
+              });
+              setTrfForm({ ...trfForm, notes: '', batchNumber: '' });
+              await loadSubmodules();
+            }}
+            className="grid grid-cols-1 gap-3 rounded-2xl border bg-white p-5 sm:grid-cols-5 text-xs"
+            style={{ borderColor: 'var(--border-default)' }}
+          >
+            <select value={trfForm.sourceLocationId} onChange={(e) => setTrfForm({ ...trfForm, sourceLocationId: e.target.value })} className="rounded-xl border px-3 py-2">
+              {locations.map((l) => <option key={l.id} value={l.id}>Asal: {l.name}</option>)}
+            </select>
+            <select value={trfForm.targetLocationId} onChange={(e) => setTrfForm({ ...trfForm, targetLocationId: e.target.value })} className="rounded-xl border px-3 py-2">
+              {locations.map((l) => <option key={l.id} value={l.id}>Tujuan: {l.name}</option>)}
+            </select>
+            <select value={trfForm.productId || products[0]?.id} onChange={(e) => setTrfForm({ ...trfForm, productId: e.target.value })} className="rounded-xl border px-3 py-2">
+              {products.filter((p) => p.productType !== 'GROUP').map((p) => <option key={p.id} value={p.id}>{p.name} ({p.sku})</option>)}
+            </select>
+            <input type="number" min={1} required value={trfForm.requestedQty} onChange={(e) => setTrfForm({ ...trfForm, requestedQty: e.target.value })} placeholder="Qty Transfer" className="rounded-xl border px-3 py-2 tabular-nums" />
+            <button type="submit" disabled={locations.length < 2} className="rounded-xl bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
+              + Buat Request Transfer
+            </button>
+          </form>
+
+          <div className="space-y-3">
+            {transfers.map((tr) => (
+              <div key={tr.id} className="rounded-2xl border bg-white p-5 flex flex-wrap items-center justify-between gap-3 text-xs" style={{ borderColor: 'var(--border-default)' }}>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-sm text-teal-800">{tr.transferNumber}</span>
+                    <span className="font-bold text-sm">{tr.sourceLocationName} &rarr; {tr.targetLocationName}</span>
+                    <StatusPill status={tr.status === 'RECEIVED' ? 'ACTIVE' : 'PENDING'} customLabel={tr.status} />
+                  </div>
+                  <div className="text-slate-600">
+                    Item: {tr.items.map((it) => `${it.productName} (Req: ${it.requestedQty}, Kirim: ${it.shippedQty}, Terima: ${it.receivedQty} ${it.unitName})`).join(', ')}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {tr.status === 'REQUESTED' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.postIdempotent(`/stock-transfers/${tr.id}/transition`, { action: 'SHIP' });
+                          await onRefresh();
+                          await loadSubmodules();
+                        }}
+                        className="rounded-xl bg-blue-700 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-800"
+                      >
+                        Kirim Barang (In-Transit)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.postIdempotent(`/stock-transfers/${tr.id}/transition`, { action: 'REJECT' });
+                          await loadSubmodules();
+                        }}
+                        className="rounded-xl border border-rose-600 px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50"
+                      >
+                        Tolak
+                      </button>
+                    </>
+                  )}
+                  {tr.status === 'IN_TRANSIT' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.postIdempotent(`/stock-transfers/${tr.id}/transition`, { action: 'RECEIVE' });
+                        await onRefresh();
+                        await loadSubmodules();
+                      }}
+                      className="rounded-xl bg-emerald-700 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-800"
+                    >
+                      Terima di Cabang Tujuan
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+            {transfers.length === 0 && <div className="rounded-2xl border border-dashed bg-white p-8 text-center text-xs text-slate-400">Belum ada permintaan transfer stok antar cabang.</div>}
+          </div>
         </div>
       )}
 

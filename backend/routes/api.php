@@ -1,7 +1,10 @@
 <?php
 
 use App\Domains\CAL\Controllers\CalendarController;
+use App\Domains\CAL\Controllers\InpatientCareController;
+use App\Domains\CAL\Controllers\VetClinicalController;
 use App\Domains\CRM\Controllers\CustomerController;
+use App\Domains\CRM\Controllers\OwnerPortalController;
 use App\Domains\FIN\Controllers\FinanceController;
 use App\Domains\IAM\Controllers\AuthIamController;
 use App\Domains\INT\Controllers\DashboardReportController;
@@ -18,6 +21,10 @@ Route::prefix('v1')->group(function () {
     Route::post('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterSubmit'])->middleware('throttle:public-portal');
     Route::get('/public/online-booking/{slug}', [CalendarController::class, 'publicBookingShow'])->middleware('throttle:public-portal');
     Route::post('/public/online-booking/{slug}', [CalendarController::class, 'publicBookingSubmit'])->middleware('throttle:public-portal');
+    Route::get('/public/owner-portal/{slug}', [OwnerPortalController::class, 'portalInfo'])->middleware('throttle:public-portal');
+    Route::post('/public/owner-portal/{slug}/auth', [OwnerPortalController::class, 'authenticateOwner'])->middleware('throttle:public-portal');
+    Route::get('/public/owner-portal/{slug}/dashboard', [OwnerPortalController::class, 'ownerDashboard'])->middleware('throttle:public-portal');
+    Route::post('/public/webhooks/whatsapp/{tenantCode}', [CalendarController::class, 'inboundWhatsAppWebhook'])->middleware('throttle:public-portal');
 
     Route::middleware('jwt.auth')->group(function () {
         Route::get('/auth/me', [AuthIamController::class, 'me']);
@@ -96,6 +103,13 @@ Route::prefix('v1')->group(function () {
         Route::post('/customers/bulk-delete', [CustomerController::class, 'bulkDelete'])->middleware('rbac:CRM,customer,DELETE');
         Route::post('/customers/{customerId}/sub-accounts', [CustomerController::class, 'storeSubAccount'])->middleware('rbac:CRM,customer,UPDATE');
         Route::delete('/customers/{customerId}/sub-accounts/{subAccountId}', [CustomerController::class, 'destroySubAccount'])->middleware('rbac:CRM,customer,UPDATE');
+        Route::post('/customers/{customerId}/portal-access', [OwnerPortalController::class, 'issueCustomerPortalAccess'])->middleware('rbac:CRM,customer,UPDATE');
+        Route::get('/patients/{subAccountId}/vaccinations', [VetClinicalController::class, 'vaccinations'])->middleware('rbac:CRM,customer,READ');
+        Route::post('/patients/{subAccountId}/vaccinations', [VetClinicalController::class, 'storeVaccination'])->middleware('rbac:SVC,clinical_note,CREATE');
+        Route::delete('/patients/{subAccountId}/vaccinations/{vaccinationId}', [VetClinicalController::class, 'destroyVaccination'])->middleware('rbac:SVC,clinical_note,CREATE');
+        Route::get('/patients/{subAccountId}/attachments', [VetClinicalController::class, 'attachments'])->middleware('rbac:CRM,customer,READ');
+        Route::post('/patients/{subAccountId}/attachments', [VetClinicalController::class, 'storeAttachment'])->middleware('rbac:SVC,clinical_note,CREATE');
+        Route::delete('/patients/{subAccountId}/attachments/{attachmentId}', [VetClinicalController::class, 'destroyAttachment'])->middleware('rbac:SVC,clinical_note,CREATE');
         Route::post('/customers/{customerId}/reminders', [CustomerController::class, 'storeReminder'])->middleware('rbac:CRM,customer,UPDATE');
         Route::get('/customers/{customerId}/credit-ledger', [CustomerController::class, 'creditLedger'])->middleware('rbac:CRM,customer,READ');
         Route::post('/customers/{customerId}/credit-topup', [CustomerController::class, 'topUpCredit'])->middleware('rbac:CRM,customer,UPDATE');
@@ -190,6 +204,15 @@ Route::prefix('v1')->group(function () {
         Route::get('/product-settings', [ProductInventoryController::class, 'productSettings']);
         Route::put('/product-settings', [ProductInventoryController::class, 'updateProductSettings']);
 
+        Route::get('/stock-opnames', [ProductInventoryController::class, 'stockOpnames'])->middleware('rbac:INV,product,READ');
+        Route::post('/stock-opnames', [ProductInventoryController::class, 'storeStockOpname'])->middleware('rbac:INV,product,UPDATE');
+        Route::put('/stock-opnames/{opnameId}/counts', [ProductInventoryController::class, 'updateStockOpnameCounts'])->middleware('rbac:INV,product,UPDATE');
+        Route::post('/stock-opnames/{opnameId}/finalize', [ProductInventoryController::class, 'finalizeStockOpname'])->middleware(['rbac:INV,product,UPDATE', 'idempotent']);
+
+        Route::get('/stock-transfers', [ProductInventoryController::class, 'stockTransfers'])->middleware('rbac:INV,product,READ');
+        Route::post('/stock-transfers', [ProductInventoryController::class, 'storeStockTransfer'])->middleware('rbac:INV,product,UPDATE');
+        Route::post('/stock-transfers/{transferId}/transition', [ProductInventoryController::class, 'transitionStockTransfer'])->middleware(['rbac:INV,product,UPDATE', 'idempotent']);
+
         Route::get('/prescriptions', [ProductInventoryController::class, 'prescriptions']);
         Route::post('/prescriptions', [ProductInventoryController::class, 'storePrescription']);
         Route::post('/prescriptions/{prescriptionId}/sign-and-dispense', [ProductInventoryController::class, 'signAndDispensePrescription'])->middleware('rbac:INV,prescription,APPROVE');
@@ -224,8 +247,29 @@ Route::prefix('v1')->group(function () {
         Route::post('/appointments/{appointmentId}/cart-items', [CalendarController::class, 'addBookingCartItem'])->middleware('rbac:CAL,appointment,UPDATE');
         Route::delete('/appointments/{appointmentId}/cart-items/{itemId}', [CalendarController::class, 'removeBookingCartItem'])->middleware('rbac:CAL,appointment,UPDATE');
         Route::post('/appointments/{appointmentId}/vitals', [CalendarController::class, 'storeBookingVital'])->middleware('rbac:SVC,clinical_note,CREATE');
+        Route::post('/appointments/{appointmentId}/vitals/bulk', [CalendarController::class, 'storeBookingVitalsBulk'])->middleware('rbac:SVC,clinical_note,CREATE');
         Route::post('/appointments/{appointmentId}/letters', [CalendarController::class, 'storeBookingLetter'])->middleware('rbac:CAL,appointment,UPDATE');
         Route::post('/appointments/{appointmentId}/letters/{letterId}/sign', [CalendarController::class, 'signBookingLetter'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::get('/appointments/{appointmentId}/inpatient-logs', [VetClinicalController::class, 'inpatientLogs'])->middleware('rbac:CAL,appointment,READ');
+        Route::post('/appointments/{appointmentId}/inpatient-logs', [VetClinicalController::class, 'storeInpatientLog'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::patch('/appointments/{appointmentId}/inpatient-logs/{logId}', [VetClinicalController::class, 'updateInpatientLog'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::delete('/appointments/{appointmentId}/inpatient-logs/{logId}', [VetClinicalController::class, 'destroyInpatientLog'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::post('/appointments/{appointmentId}/transfer-cage', [VetClinicalController::class, 'transferCage'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::post('/appointments/{appointmentId}/accrue-cage-charges', [VetClinicalController::class, 'accrueCageCharges'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::get('/appointments/{appointmentId}/standing-orders', [InpatientCareController::class, 'standingOrders'])->middleware('rbac:CAL,appointment,READ');
+        Route::post('/appointments/{appointmentId}/standing-orders', [InpatientCareController::class, 'storeStandingOrder'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::post('/appointments/{appointmentId}/standing-orders/{orderId}/stop', [InpatientCareController::class, 'stopStandingOrder'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::get('/appointments/{appointmentId}/shift-handovers', [InpatientCareController::class, 'shiftHandovers'])->middleware('rbac:CAL,appointment,READ');
+        Route::post('/appointments/{appointmentId}/shift-handovers', [InpatientCareController::class, 'storeShiftHandover'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::post('/appointments/{appointmentId}/shift-handovers/{handoverId}/ack', [InpatientCareController::class, 'acknowledgeShiftHandover'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::get('/appointments/{appointmentId}/daily-reports', [InpatientCareController::class, 'dailyReports'])->middleware('rbac:CAL,appointment,READ');
+        Route::post('/appointments/{appointmentId}/daily-reports', [InpatientCareController::class, 'storeDailyReport'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::get('/appointments/{appointmentId}/discharge-package', [InpatientCareController::class, 'dischargePackage'])->middleware('rbac:CAL,appointment,READ');
+        Route::post('/appointments/{appointmentId}/discharge-package', [InpatientCareController::class, 'executeDischargePackage'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::get('/inpatient/ward-board', [VetClinicalController::class, 'wardBoard'])->middleware('rbac:CAL,appointment,READ');
+        Route::get('/inpatient/nurse-station', [InpatientCareController::class, 'nurseStation'])->middleware('rbac:CAL,appointment,READ');
+        Route::post('/inpatient/cages/{facilityId}/sterilize', [VetClinicalController::class, 'sterilizeCage'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::post('/inpatient/accrue-daily-charges', [VetClinicalController::class, 'accrueAllDailyCageCharges'])->middleware('rbac:CAL,appointment,UPDATE');
         Route::post('/appointments/{appointmentId}/switch-patient', [CalendarController::class, 'switchBookingPatient'])->middleware('rbac:CAL,appointment,UPDATE');
         Route::get('/patient-queue', [CalendarController::class, 'patientQueue'])->middleware('rbac:CAL,appointment,READ');
         Route::post('/patient-queue/{appointmentId}/transition', [CalendarController::class, 'transitionPatientQueue'])->middleware('rbac:CAL,appointment,UPDATE');
@@ -244,6 +288,7 @@ Route::prefix('v1')->group(function () {
 
         Route::get('/messages/threads', [CalendarController::class, 'messageThreads']);
         Route::post('/messages/threads', [CalendarController::class, 'sendMessage']);
+        Route::post('/messages/threads/{threadId}/reply', [CalendarController::class, 'replyToThread']);
         Route::patch('/messages/threads/{threadId}/flags', [CalendarController::class, 'toggleThreadFlags']);
         Route::get('/message-templates', [CalendarController::class, 'messageTemplates']);
         Route::post('/message-templates', [CalendarController::class, 'storeMessageTemplate']);
@@ -307,6 +352,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/bulk-imports', [DashboardReportController::class, 'storeBulkImport'])->middleware('rbac:INT,import,CREATE');
         Route::get('/integrations/satusehat/config', [DashboardReportController::class, 'satusehatConfig'])->middleware('rbac:INT,satusehat,CONFIGURE');
         Route::put('/integrations/satusehat/config', [DashboardReportController::class, 'updateSatusehatConfig'])->middleware('rbac:INT,satusehat,CONFIGURE');
+        Route::get('/integrations/media-storage/config', [DashboardReportController::class, 'mediaStorageConfig'])->middleware('rbac:LOC,branch,UPDATE');
+        Route::put('/integrations/media-storage/config', [DashboardReportController::class, 'updateMediaStorageConfig'])->middleware('rbac:LOC,branch,UPDATE');
         Route::get('/integrations/satusehat', [DashboardReportController::class, 'satusehatLogs']);
         Route::post('/integrations/satusehat/sync', [DashboardReportController::class, 'syncSatusehat'])->middleware('rbac:INT,satusehat,CONFIGURE');
         Route::get('/notifications', [DashboardReportController::class, 'notifications']);

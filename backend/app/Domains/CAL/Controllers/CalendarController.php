@@ -2,6 +2,7 @@
 
 namespace App\Domains\CAL\Controllers;
 
+use App\Domains\CAL\Services\InpatientBillingService;
 use App\Domains\CAL\Services\OutboundMessagingService;
 use App\Domains\IAM\Services\AuditLogger;
 use App\Http\Controllers\Controller;
@@ -52,6 +53,7 @@ class CalendarController extends Controller
             ->map(fn ($r) => [
                 'id' => $r->id,
                 'locationId' => $r->location_id,
+                'facilityId' => $r->facility_id,
                 'facilityName' => $r->facility_name,
                 'customerId' => $r->customer_id,
                 'customerName' => trim("{$r->cust_first} {$r->cust_last}"),
@@ -64,6 +66,13 @@ class CalendarController extends Controller
                 'staffId' => $r->staff_id,
                 'staffName' => $r->staff_first ? trim("{$r->staff_first} {$r->staff_last}") : null,
                 'status' => $r->status,
+                'queueStage' => $r->queue_stage ?? 'SCHEDULED',
+                'isConfirmed' => (bool) ($r->is_confirmed ?? false),
+                'isWalkIn' => (bool) ($r->is_walk_in ?? false),
+                'isEmergency' => (bool) ($r->is_emergency ?? false),
+                'isOffsite' => (bool) ($r->is_offsite ?? false),
+                'isNoSaleRequired' => (bool) ($r->is_no_sale_required ?? false),
+                'visitReason' => $r->visit_reason ?? null,
                 'startAt' => Carbon::parse($r->start_at)->toIso8601String(),
                 'endAt' => Carbon::parse($r->end_at)->toIso8601String(),
                 'bufferBeforeMin' => (int) $r->buffer_before_min,
@@ -260,30 +269,158 @@ class CalendarController extends Controller
     public function update(Request $request, string $appointmentId): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
-        $validated = $request->validate([
-            'facilityId' => ['nullable', 'uuid'],
-            'staffId' => ['nullable', 'uuid'],
-            'startAt' => ['required', 'date'],
-            'endAt' => ['required', 'date', 'after:startAt'],
-            'notes' => ['nullable', 'string'],
-        ]);
-
-        $updated = DB::table('appointments')
+        $appt = DB::table('appointments')
             ->where('id', $appointmentId)
             ->where('tenant_id', $ctx['tenantId'])
             ->whereNull('deleted_at')
-            ->update([
-                'facility_id' => $validated['facilityId'] ?? null,
-                'staff_id' => $validated['staffId'] ?? null,
-                'start_at' => Carbon::parse($validated['startAt']),
-                'end_at' => Carbon::parse($validated['endAt']),
-                'notes' => $validated['notes'] ?? null,
-                'updated_at' => now(),
-            ]);
+            ->first();
 
-        if (! $updated) {
+        if (! $appt) {
             return response()->json(['success' => false, 'error' => ['code' => 'NOT_FOUND', 'message' => 'Appointment tidak ditemukan']], 404);
         }
+
+        $validated = $request->validate([
+            'locationId' => ['nullable', 'uuid'],
+            'facilityId' => ['nullable', 'uuid'],
+            'subAccountId' => ['nullable', 'uuid'],
+            'serviceId' => ['nullable', 'uuid'],
+            'staffId' => ['nullable', 'uuid'],
+            'leadDoctorId' => ['nullable', 'uuid'],
+            'startAt' => ['required', 'date'],
+            'endAt' => ['required', 'date', 'after:startAt'],
+            'notes' => ['nullable', 'string'],
+            'visitReason' => ['nullable', 'string', 'max:180'],
+            'queueStage' => ['nullable', 'in:ONLINE,SCHEDULED,ARRIVED,STARTED,DISPENSE,PAYMENT,DONE,INPATIENT'],
+            'isConfirmed' => ['nullable', 'boolean'],
+            'isWalkIn' => ['nullable', 'boolean'],
+            'isEmergency' => ['nullable', 'boolean'],
+            'isOffsite' => ['nullable', 'boolean'],
+            'isNoSaleRequired' => ['nullable', 'boolean'],
+            'services' => ['nullable', 'array', 'min:1'],
+            'services.*.serviceId' => ['required_with:services', 'uuid'],
+            'services.*.staffId' => ['nullable', 'uuid'],
+            'services.*.durationMinutes' => ['nullable', 'integer', 'min:1', 'max:1440'],
+            'services.*.unitPrice' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        if (! empty($validated['subAccountId'])) {
+            DB::table('customer_sub_accounts')
+                ->where('id', $validated['subAccountId'])
+                ->where('customer_id', $appt->customer_id)
+                ->firstOrFail();
+        }
+
+        DB::transaction(function () use ($ctx, $appt, $validated, $request) {
+            $update = [
+                'facility_id' => array_key_exists('facilityId', $validated) ? $validated['facilityId'] : $appt->facility_id,
+                'staff_id' => array_key_exists('staffId', $validated) ? $validated['staffId'] : $appt->staff_id,
+                'start_at' => Carbon::parse($validated['startAt']),
+                'end_at' => Carbon::parse($validated['endAt']),
+                'notes' => array_key_exists('notes', $validated) ? $validated['notes'] : $appt->notes,
+                'updated_at' => now(),
+            ];
+
+            if (array_key_exists('locationId', $validated) && ! empty($validated['locationId'])) {
+                $update['location_id'] = $validated['locationId'];
+            }
+            if (array_key_exists('subAccountId', $validated)) {
+                $update['sub_account_id'] = $validated['subAccountId'];
+            }
+            if (array_key_exists('leadDoctorId', $validated)) {
+                $update['lead_doctor_id'] = $validated['leadDoctorId'];
+            }
+            if (array_key_exists('visitReason', $validated)) {
+                $update['visit_reason'] = $validated['visitReason'];
+            }
+            if (array_key_exists('isWalkIn', $validated)) {
+                $update['is_walk_in'] = (bool) $validated['isWalkIn'];
+            }
+            if (array_key_exists('isEmergency', $validated)) {
+                $update['is_emergency'] = (bool) $validated['isEmergency'];
+            }
+            if (array_key_exists('isOffsite', $validated)) {
+                $update['is_offsite'] = (bool) $validated['isOffsite'];
+            }
+            if (array_key_exists('isNoSaleRequired', $validated)) {
+                $update['is_no_sale_required'] = (bool) $validated['isNoSaleRequired'];
+            }
+            if (array_key_exists('isConfirmed', $validated)) {
+                $update['is_confirmed'] = (bool) $validated['isConfirmed'];
+            }
+            if (! empty($validated['queueStage'])) {
+                $stage = $validated['queueStage'];
+                $update['queue_stage'] = $stage;
+                $update['status'] = match ($stage) {
+                    'ONLINE' => 'PENDING',
+                    'SCHEDULED' => ($update['is_confirmed'] ?? $appt->is_confirmed) ? 'CONFIRMED' : 'PENDING',
+                    'ARRIVED' => 'CHECKED_IN',
+                    'STARTED', 'DISPENSE', 'PAYMENT', 'INPATIENT' => 'IN_PROGRESS',
+                    'DONE' => 'COMPLETED',
+                    default => $appt->status,
+                };
+            } elseif (array_key_exists('isConfirmed', $validated) && ($appt->queue_stage === 'SCHEDULED' || $appt->queue_stage === 'ONLINE')) {
+                $update['status'] = $validated['isConfirmed'] ? 'CONFIRMED' : 'PENDING';
+            }
+
+            if (! empty($validated['services'])) {
+                $svcRows = $validated['services'];
+                $update['service_id'] = $svcRows[0]['serviceId'];
+                if (! empty($svcRows[0]['staffId'])) {
+                    $update['staff_id'] = $svcRows[0]['staffId'];
+                }
+
+                DB::table('appointment_services')->where('appointment_id', $appt->id)->delete();
+                foreach ($svcRows as $idx => $line) {
+                    $svc = DB::table('services')->where('id', $line['serviceId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
+                    DB::table('appointment_services')->insert([
+                        'id' => (string) Str::uuid(),
+                        'tenant_id' => $ctx['tenantId'],
+                        'appointment_id' => $appt->id,
+                        'service_id' => $svc->id,
+                        'staff_id' => $line['staffId'] ?? $update['staff_id'] ?? null,
+                        'duration_minutes' => (int) ($line['durationMinutes'] ?? $svc->duration_minutes ?? 30),
+                        'unit_price' => isset($line['unitPrice']) ? (float) $line['unitPrice'] : (float) $svc->base_price,
+                        'created_at' => now()->addSeconds($idx),
+                    ]);
+                }
+            } elseif (! empty($validated['serviceId'])) {
+                $svc = DB::table('services')->where('id', $validated['serviceId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
+                $update['service_id'] = $svc->id;
+
+                $firstSvcRow = DB::table('appointment_services')
+                    ->where('appointment_id', $appt->id)
+                    ->orderBy('created_at')
+                    ->first();
+
+                if ($firstSvcRow && $firstSvcRow->service_id !== $svc->id) {
+                    DB::table('appointment_services')->where('id', $firstSvcRow->id)->update([
+                        'service_id' => $svc->id,
+                        'staff_id' => $update['staff_id'] ?? $firstSvcRow->staff_id,
+                        'duration_minutes' => (int) ($svc->duration_minutes ?? 30),
+                        'unit_price' => (float) $svc->base_price,
+                    ]);
+                } elseif (! $firstSvcRow) {
+                    DB::table('appointment_services')->insert([
+                        'id' => (string) Str::uuid(),
+                        'tenant_id' => $ctx['tenantId'],
+                        'appointment_id' => $appt->id,
+                        'service_id' => $svc->id,
+                        'staff_id' => $update['staff_id'] ?? null,
+                        'duration_minutes' => (int) ($svc->duration_minutes ?? 30),
+                        'unit_price' => (float) $svc->base_price,
+                        'created_at' => now(),
+                    ]);
+                }
+            }
+
+            DB::table('appointments')->where('id', $appt->id)->update($update);
+            AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'CAL', 'appointments', $appt->id, 'APPOINTMENT_UPDATED', [
+                'serviceId' => $appt->service_id,
+                'subAccountId' => $appt->sub_account_id,
+                'startAt' => (string) $appt->start_at,
+                'queueStage' => $appt->queue_stage,
+            ], $update, $request);
+        });
 
         return response()->json(['success' => true, 'data' => ['id' => $appointmentId]]);
     }
@@ -683,11 +820,14 @@ class CalendarController extends Controller
     public function messagingChannels(Request $request): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
+        $tenantCode = DB::table('tenants')->where('id', $ctx['tenantId'])->value('code') ?: 'assya-clinic';
         $rows = DB::table('messaging_channel_configs')->where('tenant_id', $ctx['tenantId'])->get()->map(fn ($r) => [
             'id' => $r->id,
             'channel' => $r->channel,
             'providerName' => $r->provider_name,
             'isActive' => (bool) $r->is_active,
+            'hasWebhookSecret' => ! empty($r->webhook_secret ?? null),
+            'webhookPath' => $r->channel === 'WHATSAPP' ? "/api/v1/public/webhooks/whatsapp/{$tenantCode}" : null,
             'updatedAt' => $r->updated_at,
         ]);
         return response()->json(['success' => true, 'data' => $rows]);
@@ -700,20 +840,316 @@ class CalendarController extends Controller
             'channel' => ['required', 'in:EMAIL,SMS,WHATSAPP'],
             'providerName' => ['required', 'string', 'max:60'],
             'apiKeyOrConfig' => ['required', 'string'],
+            'webhookSecret' => ['nullable', 'string', 'max:120'],
             'isActive' => ['required', 'boolean'],
         ]);
+
+        $existing = DB::table('messaging_channel_configs')
+            ->where('tenant_id', $ctx['tenantId'])
+            ->where('channel', $validated['channel'])
+            ->first();
 
         DB::table('messaging_channel_configs')->updateOrInsert(
             ['tenant_id' => $ctx['tenantId'], 'channel' => $validated['channel']],
             [
-                'id' => (string) Str::uuid(),
+                'id' => $existing->id ?? (string) Str::uuid(),
                 'provider_name' => $validated['providerName'],
                 'config_encrypted' => encrypt($validated['apiKeyOrConfig']),
+                'webhook_secret' => array_key_exists('webhookSecret', $validated) && $validated['webhookSecret'] !== null && $validated['webhookSecret'] !== ''
+                    ? $validated['webhookSecret']
+                    : ($existing?->webhook_secret ?? null),
                 'is_active' => $validated['isActive'],
                 'updated_at' => now(),
             ]
         );
         return response()->json(['success' => true, 'data' => ['channel' => $validated['channel'], 'isActive' => $validated['isActive']]]);
+    }
+
+    public function replyToThread(Request $request, string $threadId, OutboundMessagingService $dispatcher): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $thread = DB::table('message_threads')
+            ->where('id', $threadId)
+            ->where('tenant_id', $ctx['tenantId'])
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'channel' => ['required', 'in:IN_APP,EMAIL,SMS,WHATSAPP'],
+            'bodyText' => ['required', 'string'],
+            'recipientAddr' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $fallbackRecipient = $validated['recipientAddr'] ?? DB::table('messages')
+            ->where('thread_id', $thread->id)
+            ->whereNotNull('recipient_addr')
+            ->orderByDesc('created_at')
+            ->value('recipient_addr');
+
+        $dispatch = $dispatcher->dispatch(
+            $ctx['tenantId'],
+            $validated['channel'],
+            $thread->customer_id,
+            $thread->subject ?: 'Balasan Klinik',
+            $validated['bodyText'],
+            $fallbackRecipient,
+        );
+
+        $messageId = (string) Str::uuid();
+        DB::transaction(function () use ($ctx, $thread, $validated, $dispatch, $messageId) {
+            DB::table('messages')->insert([
+                'id' => $messageId,
+                'tenant_id' => $ctx['tenantId'],
+                'thread_id' => $thread->id,
+                'folder' => 'SENT',
+                'direction' => 'OUTBOUND',
+                'channel' => $validated['channel'],
+                'sender_user_id' => $ctx['userId'],
+                'recipient_addr' => $dispatch['recipientAddr'],
+                'body_text' => $validated['bodyText'],
+                'delivery_status' => $dispatch['status'],
+                'external_message_id' => $dispatch['externalId'],
+                'error_message' => $dispatch['error'],
+                'is_read' => true,
+                'sent_at' => $dispatch['status'] === 'SENT' ? now() : null,
+                'created_at' => now(),
+            ]);
+
+            DB::table('messages')
+                ->where('thread_id', $thread->id)
+                ->where('direction', 'INBOUND')
+                ->where('is_read', false)
+                ->update(['is_read' => true]);
+
+            DB::table('message_threads')
+                ->where('id', $thread->id)
+                ->update(['last_message_at' => now()]);
+        });
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'messageId' => $messageId,
+                'threadId' => $thread->id,
+                'deliveryStatus' => $dispatch['status'],
+                'externalMessageId' => $dispatch['externalId'],
+                'errorMessage' => $dispatch['error'],
+            ],
+        ], 201);
+    }
+
+    /**
+     * Public 2-Way WhatsApp Inbound Webhook (Fonnte / Wablas / Meta / Generic JSON).
+     * Automatically matches customer thread, logs INBOX message, and processes YA / BATAL booking confirmation keywords.
+     */
+    public function inboundWhatsAppWebhook(Request $request, string $tenantCode): JsonResponse
+    {
+        $tenant = DB::table('tenants')
+            ->whereRaw('LOWER(code) = ?', [strtolower(trim($tenantCode))])
+            ->where('status', 'ACTIVE')
+            ->first();
+
+        if (! $tenant) {
+            return response()->json(['success' => false, 'error' => ['code' => 'TENANT_NOT_FOUND', 'message' => 'Tenant tidak ditemukan.']], 404);
+        }
+
+        $channelCfg = DB::table('messaging_channel_configs')
+            ->where('tenant_id', $tenant->id)
+            ->where('channel', 'WHATSAPP')
+            ->first();
+
+        if (! empty($channelCfg?->webhook_secret)) {
+            $providedSecret = (string) ($request->header('X-Webhook-Secret')
+                ?: $request->query('secret')
+                ?: $request->input('secret', ''));
+
+            if ($providedSecret === '' || ! hash_equals((string) $channelCfg->webhook_secret, $providedSecret)) {
+                return response()->json(['success' => false, 'error' => ['code' => 'INVALID_WEBHOOK_SECRET', 'message' => 'Webhook secret tidak valid.']], 401);
+            }
+        }
+
+        $rawSender = trim((string) (
+            $request->input('sender')
+            ?? $request->input('from')
+            ?? $request->input('phone')
+            ?? data_get($request->all(), 'data.from')
+            ?? ''
+        ));
+        $messageText = trim((string) (
+            $request->input('message')
+            ?? $request->input('text')
+            ?? $request->input('body')
+            ?? data_get($request->all(), 'data.message')
+            ?? ''
+        ));
+        $externalId = $request->input('id') ?? $request->input('message_id') ?? null;
+
+        if ($rawSender === '' || $messageText === '') {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'INVALID_PAYLOAD', 'message' => 'Payload wajib memuat nomor pengirim (sender/from/phone) dan pesan (message/text/body).'],
+            ], 422);
+        }
+
+        $digits = preg_replace('/\D+/', '', $rawSender);
+        $phoneCandidates = array_values(array_filter(array_unique([
+            $rawSender,
+            $digits,
+            str_starts_with($digits, '62') ? ('0' . substr($digits, 2)) : null,
+            str_starts_with($digits, '0') ? ('62' . substr($digits, 1)) : null,
+        ])));
+
+        $matchedContact = DB::table('customer_contacts as cc')
+            ->join('customers as c', 'c.id', '=', 'cc.customer_id')
+            ->where('cc.tenant_id', $tenant->id)
+            ->whereNull('c.deleted_at')
+            ->where('cc.contact_type', 'PHONE')
+            ->whereIn('cc.contact_value', $phoneCandidates)
+            ->select('cc.customer_id', 'c.first_name', 'c.last_name')
+            ->first();
+
+        $customerId = $matchedContact?->customer_id;
+        $customerLabel = $matchedContact
+            ? trim("{$matchedContact->first_name} {$matchedContact->last_name}")
+            : $rawSender;
+
+        $threadId = null;
+        $messageId = (string) Str::uuid();
+        $autoAction = null;
+        $affectedAppointmentId = null;
+
+        DB::transaction(function () use (
+            $tenant,
+            $customerId,
+            $customerLabel,
+            $rawSender,
+            $messageText,
+            $externalId,
+            $messageId,
+            &$threadId,
+            &$autoAction,
+            &$affectedAppointmentId
+        ) {
+            if ($customerId) {
+                $existingThread = DB::table('message_threads')
+                    ->where('tenant_id', $tenant->id)
+                    ->where('customer_id', $customerId)
+                    ->orderByDesc('last_message_at')
+                    ->first();
+                $threadId = $existingThread?->id;
+            }
+
+            if (! $threadId) {
+                $threadId = (string) Str::uuid();
+                DB::table('message_threads')->insert([
+                    'id' => $threadId,
+                    'tenant_id' => $tenant->id,
+                    'category' => 'CUSTOMER',
+                    'customer_id' => $customerId,
+                    'subject' => "WhatsApp Masuk • {$customerLabel}",
+                    'last_message_at' => now(),
+                    'created_at' => now(),
+                ]);
+            } else {
+                DB::table('message_threads')->where('id', $threadId)->update(['last_message_at' => now()]);
+            }
+
+            DB::table('messages')->insert([
+                'id' => $messageId,
+                'tenant_id' => $tenant->id,
+                'thread_id' => $threadId,
+                'folder' => 'INBOX',
+                'direction' => 'INBOUND',
+                'channel' => 'WHATSAPP',
+                'recipient_addr' => $rawSender,
+                'body_text' => $messageText,
+                'delivery_status' => 'DELIVERED',
+                'external_message_id' => $externalId ? (string) $externalId : null,
+                'is_read' => false,
+                'sent_at' => now(),
+                'created_at' => now(),
+            ]);
+
+            // Auto-Confirmation / Cancellation keyword processing
+            if ($customerId) {
+                $kw = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $messageText));
+                if (in_array($kw, ['YA', 'YES', 'OK', 'KONFIRMASI', 'HADIR'], true)) {
+                    $pendingAppt = DB::table('appointments')
+                        ->where('tenant_id', $tenant->id)
+                        ->where('customer_id', $customerId)
+                        ->whereNull('deleted_at')
+                        ->whereNotIn('status', ['CANCELLED', 'REJECTED'])
+                        ->where('is_confirmed', false)
+                        ->where('start_at', '>=', now()->subHours(4))
+                        ->orderBy('start_at')
+                        ->first();
+
+                    if ($pendingAppt) {
+                        $nextStage = $pendingAppt->queue_stage === 'ONLINE' ? 'SCHEDULED' : $pendingAppt->queue_stage;
+                        DB::table('appointments')->where('id', $pendingAppt->id)->update([
+                            'is_confirmed' => true,
+                            'queue_stage' => $nextStage,
+                            'updated_at' => now(),
+                        ]);
+                        $autoAction = 'APPOINTMENT_CONFIRMED';
+                        $affectedAppointmentId = $pendingAppt->id;
+                    }
+                } elseif (in_array($kw, ['BATAL', 'CANCEL'], true)) {
+                    $upcomingAppt = DB::table('appointments')
+                        ->where('tenant_id', $tenant->id)
+                        ->where('customer_id', $customerId)
+                        ->whereNull('deleted_at')
+                        ->whereIn('queue_stage', ['ONLINE', 'SCHEDULED'])
+                        ->whereNotIn('status', ['CANCELLED', 'REJECTED'])
+                        ->where('start_at', '>=', now())
+                        ->orderBy('start_at')
+                        ->first();
+
+                    if ($upcomingAppt) {
+                        DB::table('appointments')->where('id', $upcomingAppt->id)->update([
+                            'status' => 'CANCELLED',
+                            'updated_at' => now(),
+                        ]);
+                        $autoAction = 'APPOINTMENT_CANCELLED';
+                        $affectedAppointmentId = $upcomingAppt->id;
+                    }
+                }
+            }
+
+            $recipientUserIds = DB::table('users')
+                ->where('tenant_id', $tenant->id)
+                ->where('is_active', true)
+                ->whereNull('deleted_at')
+                ->limit(5)
+                ->pluck('id');
+
+            $notifSuffix = $autoAction === 'APPOINTMENT_CONFIRMED'
+                ? ' [Booking Dikonfirmasi Otomatis]'
+                : ($autoAction === 'APPOINTMENT_CANCELLED' ? ' [Booking Dibatalkan Klien]' : '');
+
+            foreach ($recipientUserIds as $uid) {
+                DB::table('notifications')->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $tenant->id,
+                    'recipient_user_id' => $uid,
+                    'title' => "WhatsApp dari {$customerLabel}{$notifSuffix}",
+                    'body' => mb_substr($messageText, 0, 180),
+                    'link_path' => '#/MessageHub',
+                    'is_read' => false,
+                    'created_at' => now(),
+                ]);
+            }
+        });
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'threadId' => $threadId,
+                'messageId' => $messageId,
+                'matchedCustomerId' => $customerId,
+                'autoAction' => $autoAction,
+                'appointmentId' => $affectedAppointmentId,
+            ],
+        ], 201);
     }
 
     // --- KRELOSES-PARITY 8-STAGE PATIENT QUEUE + INPATIENT ---
@@ -804,17 +1240,22 @@ class CalendarController extends Controller
             ->get();
 
         $apptIds = $rowsRaw->pluck('id')->all();
+        $custIds = $rowsRaw->pluck('customer_id')->unique()->values()->all();
+        $custApptCounts = empty($custIds) ? collect() : DB::table('appointments')->whereIn('customer_id', $custIds)->whereNull('deleted_at')->select('customer_id', DB::raw('COUNT(*) as cnt'))->groupBy('customer_id')->pluck('cnt', 'customer_id');
         $svcCounts = empty($apptIds) ? collect() : DB::table('appointment_services')->whereIn('appointment_id', $apptIds)->select('appointment_id', DB::raw('COUNT(*) as cnt'))->groupBy('appointment_id')->pluck('cnt', 'appointment_id');
         $cartAgg = empty($apptIds) ? collect() : DB::table('appointment_cart_items')->whereIn('appointment_id', $apptIds)->get()->groupBy('appointment_id');
         $linkedInvs = empty($apptIds) ? collect() : DB::table('sales_invoices')->whereIn('appointment_id', $apptIds)->whereNull('deleted_at')->get()->keyBy('appointment_id');
 
-        $rows = $rowsRaw->map(function ($r) use ($svcCounts, $cartAgg, $linkedInvs) {
+        $rows = $rowsRaw->map(function ($r) use ($svcCounts, $cartAgg, $linkedInvs, $custApptCounts) {
                 $admitAt = $r->inpatient_admitted_at ? Carbon::parse($r->inpatient_admitted_at) : Carbon::parse($r->start_at);
                 $durationDays = max(1, (int) $admitAt->copy()->startOfDay()->diffInDays(now()->startOfDay()) + 1);
                 $cartRows = $cartAgg->get($r->id, collect());
                 $pendingRx = $cartRows->filter(fn ($ci) => (bool) $ci->is_prescribed && ! (bool) $ci->is_dispensed)->count();
                 $hasRx = $cartRows->contains(fn ($ci) => (bool) $ci->is_prescribed);
                 $inv = $linkedInvs->get($r->id);
+                $visitReasonLower = strtolower((string) ($r->visit_reason ?? '') . ' ' . (string) ($r->notes ?? ''));
+                $isNewCustomer = ((int) ($custApptCounts->get($r->customer_id) ?? 1)) <= 1;
+                $isFollowUp = ! empty($r->follow_up_date) || str_contains($visitReasonLower, 'kontrol') || str_contains($visitReasonLower, 'follow');
                 return [
                     'id' => $r->id,
                     'locationId' => $r->location_id,
@@ -825,6 +1266,8 @@ class CalendarController extends Controller
                     'isRunningLate' => (bool) $r->is_running_late,
                     'isWalkIn' => (bool) $r->is_walk_in,
                     'isNoSaleRequired' => (bool) ($r->is_no_sale_required ?? false),
+                    'isNewCustomer' => $isNewCustomer,
+                    'isFollowUp' => $isFollowUp,
                     'isEmergency' => (bool) ($r->is_emergency ?? false),
                     'isOffsite' => (bool) $r->is_offsite,
                     'arrivedAt' => $r->arrived_at,
@@ -852,6 +1295,7 @@ class CalendarController extends Controller
                     'leadDoctorId' => $r->lead_doctor_id,
                     'leadDoctorName' => $r->ld_first ? trim("{$r->ld_first} {$r->ld_last}") : '-',
                     'inpatientAdmittedAt' => $r->inpatient_admitted_at,
+                    'inpatientDischargedAt' => $r->inpatient_discharged_at ?? null,
                     'durationInDays' => $durationDays,
                     'inpatientDiagnosis' => $r->inpatient_diagnosis,
                     'inpatientTreatment' => $r->inpatient_treatment,
@@ -872,20 +1316,77 @@ class CalendarController extends Controller
         ]);
     }
 
-    public function transitionPatientQueue(Request $request, string $appointmentId): JsonResponse
+    public function transitionPatientQueue(Request $request, string $appointmentId, InpatientBillingService $inpatientBilling): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
         $validated = $request->validate([
-            'action' => ['required', 'in:CONFIRM,MARK_ARRIVED,TOGGLE_LATE,START_CONSULT,COMPLETE_CONSULT,DISPENSE_ALL,SEND_DISPENSE,SEND_PAYMENT,COMPLETE_VISIT,CONVERT_INPATIENT_CASE,RETURN_TO_RECEPTIONIST,ASSIGN_TO_ME,ADMIT_INPATIENT,UPDATE_INPATIENT,RETURN_ARRIVED,DISCHARGE_INPATIENT,CANCEL'],
+            'action' => ['required', 'in:CONFIRM,SET_TENTATIVE,MARK_ARRIVED,TOGGLE_LATE,START_CONSULT,COMPLETE_CONSULT,DISPENSE_ALL,SEND_DISPENSE,SEND_PAYMENT,COMPLETE_VISIT,CONVERT_INPATIENT_CASE,RETURN_TO_RECEPTIONIST,ASSIGN_TO_ME,ADMIT_INPATIENT,UPDATE_INPATIENT,RETURN_SCHEDULED,RETURN_ARRIVED,RETURN_STARTED,RETURN_DISPENSE,DISCHARGE_INPATIENT,CANCEL_DISCHARGE,CANCEL'],
             'facilityId' => ['nullable', 'uuid'],
             'leadDoctorId' => ['nullable', 'uuid'],
             'inpatientDiagnosis' => ['nullable', 'string'],
             'inpatientTreatment' => ['nullable', 'string'],
+            'inpatientAlertFlags' => ['nullable', 'string', 'max:160'],
+            'estimatedCostCeiling' => ['nullable', 'numeric', 'min:0'],
             'sendToPayment' => ['nullable', 'boolean'],
         ]);
 
         $appt = DB::table('appointments')->where('id', $appointmentId)->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
         $act = $validated['action'];
+
+        if ($act === 'RETURN_DISPENSE') {
+            $hasInvoice = DB::table('sales_invoices')
+                ->where('appointment_id', $appt->id)
+                ->where('tenant_id', $ctx['tenantId'])
+                ->whereNull('deleted_at')
+                ->exists();
+            if ($hasInvoice) {
+                return response()->json([
+                    'success' => false,
+                    'error' => ['code' => 'INVOICE_ALREADY_EXISTS', 'message' => 'Booking yang sudah dibuatkan Invoice tidak dapat dikembalikan ke Apotek.'],
+                ], 409);
+            }
+        }
+
+        if (in_array($act, ['ADMIT_INPATIENT', 'CANCEL_DISCHARGE'], true)) {
+            $targetCageId = $act === 'ADMIT_INPATIENT' ? ($validated['facilityId'] ?? null) : ($appt->facility_id ?? null);
+            if (! empty($targetCageId)) {
+                $cage = DB::table('facilities')
+                    ->where('id', $targetCageId)
+                    ->where('tenant_id', $ctx['tenantId'])
+                    ->whereNull('deleted_at')
+                    ->first();
+
+                if ($cage) {
+                    if ($cage->status === 'MAINTENANCE' || ($cage->cage_status ?? 'AVAILABLE') === 'MAINTENANCE') {
+                        return response()->json([
+                            'success' => false,
+                            'error' => ['code' => 'CAGE_IN_MAINTENANCE', 'message' => "Kandang {$cage->name} sedang dalam perawatan (Maintenance)."],
+                        ], 409);
+                    }
+                    if ($act === 'ADMIT_INPATIENT' && ($cage->cage_status ?? 'AVAILABLE') === 'STERILIZATION') {
+                        return response()->json([
+                            'success' => false,
+                            'error' => ['code' => 'CAGE_NEEDS_STERILIZATION', 'message' => "Kandang {$cage->name} wajib disterilisasi/disinfeksi terlebih dahulu sebelum menerima pasien baru."],
+                        ], 409);
+                    }
+
+                    $activeOccupancy = DB::table('appointments')
+                        ->where('tenant_id', $ctx['tenantId'])
+                        ->whereNull('deleted_at')
+                        ->where('queue_stage', 'INPATIENT')
+                        ->where('facility_id', $cage->id)
+                        ->where('id', '!=', $appt->id)
+                        ->count();
+
+                    if ($activeOccupancy >= max(1, (int) ($cage->capacity ?? 1))) {
+                        return response()->json([
+                            'success' => false,
+                            'error' => ['code' => 'CAGE_FULL', 'message' => "Kandang {$cage->name} sudah terisi penuh ({$activeOccupancy}/{$cage->capacity}). Pilih kandang lain yang tersedia."],
+                        ], 409);
+                    }
+                }
+            }
+        }
 
         DB::transaction(function () use ($ctx, $appt, $validated, $act, $request) {
             $update = ['updated_at' => now()];
@@ -896,6 +1397,10 @@ class CalendarController extends Controller
                 if ($appt->queue_stage === 'ONLINE') {
                     $update['queue_stage'] = 'SCHEDULED';
                 }
+            } elseif ($act === 'SET_TENTATIVE') {
+                $update['queue_stage'] = 'SCHEDULED';
+                $update['is_confirmed'] = false;
+                $update['status'] = 'PENDING';
             } elseif ($act === 'MARK_ARRIVED') {
                 $update['queue_stage'] = 'ARRIVED';
                 $update['is_confirmed'] = true;
@@ -995,6 +1500,23 @@ class CalendarController extends Controller
                 $update['status'] = 'IN_PROGRESS';
                 if (array_key_exists('facilityId', $validated)) {
                     $update['facility_id'] = $validated['facilityId'];
+                    if (! empty($validated['facilityId'])) {
+                        DB::table('facilities')->where('id', $validated['facilityId'])->where('tenant_id', $ctx['tenantId'])->update([
+                            'cage_status' => 'OCCUPIED',
+                            'updated_at' => now(),
+                        ]);
+                        DB::table('inpatient_cage_transfers')->insert([
+                            'id' => (string) Str::uuid(),
+                            'tenant_id' => $ctx['tenantId'],
+                            'appointment_id' => $appt->id,
+                            'from_facility_id' => $appt->facility_id,
+                            'to_facility_id' => $validated['facilityId'],
+                            'reason' => 'Admisi awal rawat inap',
+                            'marked_sterilization' => false,
+                            'transferred_by' => $ctx['userId'],
+                            'transferred_at' => now(),
+                        ]);
+                    }
                 }
                 $update['lead_doctor_id'] = $validated['leadDoctorId'] ?? $appt->staff_id;
                 if (array_key_exists('inpatientDiagnosis', $validated)) {
@@ -1002,6 +1524,12 @@ class CalendarController extends Controller
                 }
                 if (array_key_exists('inpatientTreatment', $validated)) {
                     $update['inpatient_treatment'] = $validated['inpatientTreatment'];
+                }
+                if (array_key_exists('inpatientAlertFlags', $validated)) {
+                    $update['inpatient_alert_flags'] = $validated['inpatientAlertFlags'];
+                }
+                if (array_key_exists('estimatedCostCeiling', $validated)) {
+                    $update['estimated_cost_ceiling'] = $validated['estimatedCostCeiling'];
                 }
             } elseif ($act === 'UPDATE_INPATIENT') {
                 if (array_key_exists('facilityId', $validated)) {
@@ -1016,10 +1544,27 @@ class CalendarController extends Controller
                 if (array_key_exists('inpatientTreatment', $validated)) {
                     $update['inpatient_treatment'] = $validated['inpatientTreatment'];
                 }
+                if (array_key_exists('inpatientAlertFlags', $validated)) {
+                    $update['inpatient_alert_flags'] = $validated['inpatientAlertFlags'];
+                }
+                if (array_key_exists('estimatedCostCeiling', $validated)) {
+                    $update['estimated_cost_ceiling'] = $validated['estimatedCostCeiling'];
+                }
+            } elseif ($act === 'RETURN_SCHEDULED') {
+                $update['queue_stage'] = 'SCHEDULED';
+                $update['is_confirmed'] = true;
+                $update['status'] = 'CONFIRMED';
             } elseif ($act === 'RETURN_ARRIVED') {
                 $update['queue_stage'] = 'ARRIVED';
                 $update['arrived_at'] = $appt->arrived_at ?? now();
                 $update['status'] = 'CHECKED_IN';
+            } elseif ($act === 'RETURN_STARTED') {
+                $update['queue_stage'] = 'STARTED';
+                $update['started_at'] = $appt->started_at ?? now();
+                $update['status'] = 'IN_PROGRESS';
+            } elseif ($act === 'RETURN_DISPENSE') {
+                $update['queue_stage'] = 'DISPENSE';
+                $update['status'] = 'IN_PROGRESS';
             } elseif ($act === 'DISCHARGE_INPATIENT') {
                 $goPayment = (bool) ($validated['sendToPayment'] ?? false) && ! (bool) ($appt->is_no_sale_required ?? false);
                 $update['queue_stage'] = $goPayment ? 'PAYMENT' : 'DONE';
@@ -1028,6 +1573,40 @@ class CalendarController extends Controller
                     $update['completed_at'] = now();
                     $update['status'] = 'COMPLETED';
                 }
+                if (! empty($appt->facility_id)) {
+                    $otherOcc = DB::table('appointments')
+                        ->where('tenant_id', $ctx['tenantId'])
+                        ->whereNull('deleted_at')
+                        ->where('queue_stage', 'INPATIENT')
+                        ->where('facility_id', $appt->facility_id)
+                        ->where('id', '!=', $appt->id)
+                        ->count();
+                    if ($otherOcc === 0) {
+                        DB::table('facilities')
+                            ->where('id', $appt->facility_id)
+                            ->where('tenant_id', $ctx['tenantId'])
+                            ->where('facility_type', 'INPATIENT_CAGE')
+                            ->update([
+                                'cage_status' => 'STERILIZATION',
+                                'updated_at' => now(),
+                            ]);
+                    }
+                }
+            } elseif ($act === 'CANCEL_DISCHARGE') {
+                $update['queue_stage'] = 'INPATIENT';
+                $update['status'] = 'IN_PROGRESS';
+                $update['inpatient_admitted_at'] = $appt->inpatient_admitted_at ?? now();
+                $update['inpatient_discharged_at'] = null;
+                $update['completed_at'] = null;
+                if (! empty($appt->facility_id)) {
+                    DB::table('facilities')
+                        ->where('id', $appt->facility_id)
+                        ->where('tenant_id', $ctx['tenantId'])
+                        ->update([
+                            'cage_status' => 'OCCUPIED',
+                            'updated_at' => now(),
+                        ]);
+                }
             } elseif ($act === 'CANCEL') {
                 $update['status'] = 'CANCELLED';
             }
@@ -1035,6 +1614,10 @@ class CalendarController extends Controller
             DB::table('appointments')->where('id', $appt->id)->update($update);
             AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'CAL', 'patient_queue', $appt->id, $act, ['stage' => $appt->queue_stage], $update, $request);
         });
+
+        if (in_array($act, ['ADMIT_INPATIENT', 'DISCHARGE_INPATIENT'], true)) {
+            $inpatientBilling->accrueDailyCageCharges($ctx['tenantId'], $appt->id);
+        }
 
         $fresh = DB::table('appointments')->where('id', $appt->id)->first();
         return response()->json([
@@ -1328,10 +1911,42 @@ class CalendarController extends Controller
             ->select('p.id', 'p.name', 'p.reminder_days', 'p.reminder_message')
             ->get();
 
+        $inpatientLogs = VetClinicalController::fetchInpatientLogs($ctx['tenantId'], $appt->id);
+        $medicalAttachments = $appt->sub_account_id
+            ? VetClinicalController::fetchPatientAttachments($ctx['tenantId'], $appt->sub_account_id)
+            : collect();
+        $vaccinations = $appt->sub_account_id
+            ? DB::table('patient_vaccinations')
+                ->where('tenant_id', $ctx['tenantId'])
+                ->where('sub_account_id', $appt->sub_account_id)
+                ->orderByDesc('administered_date')
+                ->limit(15)
+                ->get()
+            : collect();
+
+        $cageTransfers = DB::table('inpatient_cage_transfers as ict')
+            ->leftJoin('facilities as ff', 'ff.id', '=', 'ict.from_facility_id')
+            ->join('facilities as tf', 'tf.id', '=', 'ict.to_facility_id')
+            ->where('ict.tenant_id', $ctx['tenantId'])
+            ->where('ict.appointment_id', $appt->id)
+            ->select('ict.*', 'ff.name as from_cage_name', 'tf.name as to_cage_name', 'tf.ward_zone as to_ward_zone')
+            ->orderByDesc('ict.transferred_at')
+            ->get()
+            ->map(fn ($ct) => [
+                'id' => $ct->id,
+                'fromCageName' => $ct->from_cage_name,
+                'toCageName' => $ct->to_cage_name,
+                'toWardZone' => $ct->to_ward_zone,
+                'reason' => $ct->reason,
+                'transferredAt' => (string) $ct->transferred_at,
+            ]);
+
         $servicesTotal = (float) $services->sum('unitPrice');
         $cartTotal = (float) $cartItems->sum('lineTotal');
         $grandTotal = ($appt->is_no_sale_required ?? false) ? 0.0 : round($servicesTotal + $cartTotal, 2);
         $deposit = (float) ($appt->deposit_balance ?? 0);
+        $ceiling = ($appt->estimated_cost_ceiling ?? null) !== null ? (float) $appt->estimated_cost_ceiling : null;
+        $depositStatus = app(InpatientBillingService::class)->evaluateDepositStatus($grandTotal, $deposit, $ceiling);
 
         return response()->json([
             'success' => true,
@@ -1365,6 +1980,11 @@ class CalendarController extends Controller
                     'followUpDate' => $appt->follow_up_date ?? null,
                     'inpatientDiagnosis' => $appt->inpatient_diagnosis,
                     'inpatientTreatment' => $appt->inpatient_treatment,
+                    'inpatientAlertFlags' => $appt->inpatient_alert_flags ?? null,
+                    'inpatientAdmittedAt' => $appt->inpatient_admitted_at ?? null,
+                    'inpatientDischargedAt' => $appt->inpatient_discharged_at ?? null,
+                    'estimatedCostCeiling' => ($appt->estimated_cost_ceiling ?? null) !== null ? (float) $appt->estimated_cost_ceiling : null,
+                    'cageBilledThroughDate' => $appt->cage_billed_through_date ?? null,
                     'diagnosisText' => $appt->diagnosis_text ?? null,
                     'visitReason' => $appt->visit_reason ?? null,
                     'isPendingDoctorDecision' => (bool) ($appt->is_pending_doctor_decision ?? false),
@@ -1384,6 +2004,15 @@ class CalendarController extends Controller
                 'notifications' => $notifications,
                 'pastBookings' => $pastBookings,
                 'productReminders' => $productReminders,
+                'inpatientLogs' => $inpatientLogs,
+                'standingOrders' => InpatientCareController::fetchStandingOrders($ctx['tenantId'], $appt->id),
+                'shiftHandovers' => InpatientCareController::fetchShiftHandovers($ctx['tenantId'], $appt->id),
+                'dailyReports' => InpatientCareController::fetchDailyReports($ctx['tenantId'], $appt->id),
+                'dischargeSummary' => InpatientCareController::fetchDischargeSummary($ctx['tenantId'], $appt->id),
+                'cageTransfers' => $cageTransfers,
+                'depositAlert' => $depositStatus,
+                'medicalAttachments' => $medicalAttachments,
+                'vaccinations' => $vaccinations,
                 'clientContext' => [
                     'customerId' => $appt->customer_id,
                     'customerName' => trim("{$appt->cust_first} {$appt->cust_last}"),
@@ -1430,9 +2059,17 @@ class CalendarController extends Controller
             'visitReason' => ['nullable', 'string', 'max:180'],
             'staffId' => ['nullable', 'uuid'],
             'leadDoctorId' => ['nullable', 'uuid'],
+            'inpatientAlertFlags' => ['nullable', 'string', 'max:160'],
+            'estimatedCostCeiling' => ['nullable', 'numeric', 'min:0'],
         ]);
 
         $update = ['updated_at' => now()];
+        if (array_key_exists('inpatientAlertFlags', $validated)) {
+            $update['inpatient_alert_flags'] = $validated['inpatientAlertFlags'];
+        }
+        if (array_key_exists('estimatedCostCeiling', $validated)) {
+            $update['estimated_cost_ceiling'] = $validated['estimatedCostCeiling'];
+        }
         if (array_key_exists('diagnosisText', $validated)) {
             $update['diagnosis_text'] = $validated['diagnosisText'];
         }
@@ -1600,6 +2237,58 @@ class CalendarController extends Controller
         return response()->json(['success' => true, 'data' => ['id' => $id]], 201);
     }
 
+    public function storeBookingVitalsBulk(Request $request, string $appointmentId): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $appt = DB::table('appointments')->where('id', $appointmentId)->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+
+        $validated = $request->validate([
+            'entries' => ['required', 'array', 'min:1', 'max:50'],
+            'entries.*.recordedAt' => ['nullable', 'date'],
+            'entries.*.temperatureC' => ['nullable', 'numeric'],
+            'entries.*.weightKg' => ['nullable', 'numeric', 'min:0'],
+            'entries.*.behavior' => ['nullable', 'string', 'max:80'],
+            'entries.*.bcsScore' => ['nullable', 'numeric', 'min:1', 'max:9'],
+            'entries.*.bloodGlucose' => ['nullable', 'numeric', 'min:0'],
+            'entries.*.mapBp' => ['nullable', 'integer', 'min:0'],
+            'entries.*.crtSec' => ['nullable', 'numeric', 'min:0'],
+            'entries.*.heartRateBpm' => ['nullable', 'integer', 'min:0'],
+            'entries.*.mucousMembrane' => ['nullable', 'string', 'max:60'],
+            'entries.*.spo2Percent' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'entries.*.respiratoryRateBpm' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        $savedIds = [];
+        DB::transaction(function () use ($ctx, $appt, $validated, &$savedIds) {
+            foreach ($validated['entries'] as $row) {
+                $id = (string) Str::uuid();
+                $savedIds[] = $id;
+                DB::table('patient_vital_records')->insert([
+                    'id' => $id,
+                    'tenant_id' => $ctx['tenantId'],
+                    'appointment_id' => $appt->id,
+                    'customer_id' => $appt->customer_id,
+                    'sub_account_id' => $appt->sub_account_id,
+                    'temperature_c' => $row['temperatureC'] ?? null,
+                    'weight_kg' => $row['weightKg'] ?? null,
+                    'behavior' => $row['behavior'] ?? null,
+                    'bcs_score' => $row['bcsScore'] ?? null,
+                    'blood_glucose' => $row['bloodGlucose'] ?? null,
+                    'map_bp' => $row['mapBp'] ?? null,
+                    'crt_sec' => $row['crtSec'] ?? null,
+                    'heart_rate_bpm' => $row['heartRateBpm'] ?? null,
+                    'mucous_membrane' => $row['mucousMembrane'] ?? null,
+                    'spo2_percent' => $row['spo2Percent'] ?? null,
+                    'respiratory_rate_bpm' => $row['respiratoryRateBpm'] ?? null,
+                    'recorded_by' => $ctx['userId'],
+                    'recorded_at' => ! empty($row['recordedAt']) ? Carbon::parse($row['recordedAt']) : now(),
+                ]);
+            }
+        });
+
+        return response()->json(['success' => true, 'data' => ['savedCount' => count($savedIds), 'ids' => $savedIds]], 201);
+    }
+
     public function storeBookingLetter(Request $request, string $appointmentId): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
@@ -1633,7 +2322,16 @@ class CalendarController extends Controller
         $ctx = $request->attributes->get('authContext');
         $validated = $request->validate([
             'signedByName' => ['required', 'string', 'max:120'],
+            'signatureDataUrl' => ['nullable', 'string', 'max:600000'],
         ]);
+
+        if (! empty($validated['signatureDataUrl']) && ! str_starts_with($validated['signatureDataUrl'], 'data:image/')) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'INVALID_SIGNATURE_FORMAT', 'message' => 'Format gambar tanda tangan digital tidak valid.'],
+            ], 422);
+        }
+
         $updated = DB::table('booking_letters')
             ->where('id', $letterId)
             ->where('appointment_id', $appointmentId)
@@ -1641,13 +2339,18 @@ class CalendarController extends Controller
             ->update([
                 'is_signed' => true,
                 'signed_by_name' => $validated['signedByName'],
+                'signature_data_url' => $validated['signatureDataUrl'] ?? null,
+                'signer_ip' => $request->ip(),
                 'signed_at' => now(),
                 'updated_at' => now(),
             ]);
         if (! $updated) {
             return response()->json(['success' => false, 'error' => ['code' => 'NOT_FOUND', 'message' => 'Surat tidak ditemukan']], 404);
         }
-        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'CAL', 'appointments', $appointmentId, 'LETTER_SIGNED', null, ['signedByName' => $validated['signedByName']], $request);
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'CAL', 'appointments', $appointmentId, 'LETTER_SIGNED', null, [
+            'signedByName' => $validated['signedByName'],
+            'hasDigitalCanvasSignature' => ! empty($validated['signatureDataUrl']),
+        ], $request);
         return response()->json(['success' => true, 'data' => ['isSigned' => true]]);
     }
 
@@ -1655,11 +2358,18 @@ class CalendarController extends Controller
     {
         $ctx = $request->attributes->get('authContext');
         $appt = DB::table('appointments')->where('id', $appointmentId)->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
-        $validated = $request->validate(['subAccountId' => ['required', 'uuid']]);
-        DB::table('customer_sub_accounts')->where('id', $validated['subAccountId'])->where('customer_id', $appt->customer_id)->firstOrFail();
-        DB::table('appointments')->where('id', $appt->id)->update(['sub_account_id' => $validated['subAccountId'], 'updated_at' => now()]);
-        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'CAL', 'appointments', $appt->id, 'SUB_ACCOUNT_SWITCHED', ['subAccountId' => $appt->sub_account_id], ['subAccountId' => $validated['subAccountId']], $request);
-        return response()->json(['success' => true, 'data' => ['subAccountId' => $validated['subAccountId']]]);
+        $validated = $request->validate(['subAccountId' => ['nullable', 'uuid']]);
+        if (! empty($validated['subAccountId'])) {
+            DB::table('customer_sub_accounts')->where('id', $validated['subAccountId'])->where('customer_id', $appt->customer_id)->firstOrFail();
+        }
+        $nextSubId = $validated['subAccountId'] ?? null;
+        DB::transaction(function () use ($appt, $nextSubId) {
+            DB::table('appointments')->where('id', $appt->id)->update(['sub_account_id' => $nextSubId, 'updated_at' => now()]);
+            DB::table('patient_clinical_notes')->where('appointment_id', $appt->id)->update(['sub_account_id' => $nextSubId]);
+            DB::table('patient_vital_records')->where('appointment_id', $appt->id)->update(['sub_account_id' => $nextSubId]);
+        });
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'CAL', 'appointments', $appt->id, 'SUB_ACCOUNT_SWITCHED', ['subAccountId' => $appt->sub_account_id], ['subAccountId' => $nextSubId], $request);
+        return response()->json(['success' => true, 'data' => ['subAccountId' => $nextSubId]]);
     }
 
     // --- PUBLIC ONLINE BOOKING PORTAL ---

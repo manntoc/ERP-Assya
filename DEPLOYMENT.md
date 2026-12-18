@@ -215,6 +215,9 @@ Setelah `git push`, pantau tab **Actions** di GitHub. Setiap `git push` ke `main
 
 > **Catatan Perubahan Database di Masa Depan:** Jika ada update yang menambahkan migrasi database baru (`backend/database/migrations/*.php`), workflow FTPS memperbarui file kode secara otomatis, lalu Anda cukup mengimpor perubahan skema SQL via **phpMyAdmin**.
 > - Untuk upgrade dari deploy awal (Fase 34) menuju Fase 35–38 (Refresh Token, Branding Klinik, Gateway Messaging & Reminder, SATUSEHAT OAuth2, dan Idempotency Keys), cukup impor file **`backend/database/sql/upgrade-fase35-38-cpanel.sql`** di tab **Import** atau **SQL** phpMyAdmin (aman & idempoten untuk MySQL 8.0 maupun MariaDB).
-> - *(Opsional)* Aktifkan **Cron Jobs** di cPanel setiap jam untuk mengirim pengingat WhatsApp/Email H-1 Booking, Pengingat Produk, dan Masa Berlaku Paket secara otomatis:
+> - Untuk upgrade ke **Fase 39–41 (Jalur 2, 3, 5 + Inpatient Core Suite Poin 1–6: Peta Kandang Visual, Sterilisasi, Auto-Billing Kandang & Stok FEFO, Standing Orders MAR & Ward Nurse Station, Kalkulator Infus/RER/Dosis, Operan SBAR, Laporan Harian WA + Portal, Paket Pemulangan & Resume Medis, Kartu Vaksinasi, Portal Pemilik Hewan, WhatsApp 2-Arah, Stock Opname, Transfer Cabang & Storage S3/R2)**, cukup impor **satu file gabungan** **`backend/database/sql/upgrade-fase39-cpanel.sql`** (identik dengan `release-shared-hosting/7-migrasi-fase39-sql.sql`) melalui phpMyAdmin.
+> - Workflow FTPS pada `.github/workflows/deploy-shared-hosting.yml` juga telah dilengkapi penjaga otomatis yang mempertahankan blok **MultiPHP Manager (`AddHandler`)** di `/public_html/.htaccess` cPanel agar versi PHP 8.2/8.3 tidak ter-reset saat auto-deploy.
+> - *(Opsional)* Aktifkan **Cron Jobs** di cPanel setiap jam untuk pengingat otomatis & auto-billing sewa kandang harian:
 >   `0 * * * * /usr/local/bin/php /home/<username>/assya-app/artisan assya:send-reminders >/dev/null 2>&1`
+>   `5 * * * * /usr/local/bin/php /home/<username>/assya-app/artisan assya:accrue-inpatient-charges >/dev/null 2>&1`
 

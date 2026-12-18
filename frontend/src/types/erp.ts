@@ -103,6 +103,7 @@ export interface QueueTokenItem {
 export interface AppointmentItem {
   id: string;
   locationId: string;
+  facilityId?: string | null;
   facilityName: string | null;
   customerId: string;
   customerName: string;
@@ -114,6 +115,13 @@ export interface AppointmentItem {
   serviceColor: string;
   staffId: string | null;
   staffName: string | null;
+  queueStage?: string;
+  isConfirmed?: boolean;
+  isWalkIn?: boolean;
+  isEmergency?: boolean;
+  isOffsite?: boolean;
+  isNoSaleRequired?: boolean;
+  visitReason?: string | null;
   status:
     | 'DRAFT'
     | 'PENDING'

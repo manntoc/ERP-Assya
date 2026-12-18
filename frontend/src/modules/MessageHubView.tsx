@@ -17,7 +17,7 @@ interface ThreadRow {
   isStarred: boolean;
   isImportant: boolean;
   lastMessageAt: string;
-  messages: Array<{ id: string; channel: string; body_text: string; delivery_status: string; error_message?: string | null; created_at: string }>;
+  messages: Array<{ id: string; direction?: string; channel: string; body_text: string; delivery_status: string; error_message?: string | null; created_at: string }>;
 }
 
 interface MessageTemplateRow {
@@ -35,6 +35,8 @@ interface ChannelConfigRow {
   channel: 'EMAIL' | 'SMS' | 'WHATSAPP';
   providerName: string;
   isActive: boolean;
+  hasWebhookSecret?: boolean;
+  webhookPath?: string | null;
   updatedAt: string | null;
 }
 
@@ -72,7 +74,9 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
   const [chType, setChType] = useState<'EMAIL' | 'SMS' | 'WHATSAPP'>('WHATSAPP');
   const [chProvider, setChProvider] = useState('Fonnte / Wablas Gateway');
   const [chApiKey, setChApiKey] = useState('');
+  const [chWebhookSecret, setChWebhookSecret] = useState('');
   const [chActive, setChActive] = useState(true);
+  const [replyTextByThread, setReplyTextByThread] = useState<Record<string, string>>({});
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
   const [runningReminders, setRunningReminders] = useState(false);
 
@@ -218,12 +222,38 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
                   </div>
                 </div>
                 {th.messages.map((m) => (
-                  <div key={m.id} className="mt-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
-                    <span className={`mr-2 font-bold ${m.delivery_status === 'FAILED' ? 'text-rose-700' : 'text-teal-700'}`}>[{m.channel} • {m.delivery_status}]</span>
+                  <div key={m.id} className={`mt-2 rounded-xl p-3 text-xs ${m.direction === 'INBOUND' ? 'border border-emerald-200 bg-emerald-50/70 text-emerald-950' : 'bg-slate-50 text-slate-700'}`}>
+                    <span className={`mr-2 font-bold ${m.delivery_status === 'FAILED' ? 'text-rose-700' : m.direction === 'INBOUND' ? 'text-emerald-800' : 'text-teal-700'}`}>
+                      [{m.direction === 'INBOUND' ? `MASUK • ${m.channel}` : `${m.channel} • ${m.delivery_status}`}]
+                    </span>
                     {m.body_text}
                     {m.error_message && <div className="mt-1 text-[11px] font-medium text-rose-600">Catatan Gateway: {m.error_message}</div>}
                   </div>
                 ))}
+                {liveConnected && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const txt = (replyTextByThread[th.id] || '').trim();
+                      if (!txt) return;
+                      const lastCh = (th.messages[th.messages.length - 1]?.channel as 'WHATSAPP' | 'EMAIL' | 'SMS' | 'IN_APP') || 'WHATSAPP';
+                      await api.post(`/messages/threads/${th.id}/reply`, { channel: lastCh, bodyText: txt });
+                      setReplyTextByThread((prev) => ({ ...prev, [th.id]: '' }));
+                      await loadThreads(folder);
+                    }}
+                    className="mt-3 flex items-center gap-2"
+                  >
+                    <input
+                      value={replyTextByThread[th.id] || ''}
+                      onChange={(e) => setReplyTextByThread((prev) => ({ ...prev, [th.id]: e.target.value }))}
+                      placeholder="Balas langsung di percakapan ini (WhatsApp / Email)..."
+                      className="flex-1 rounded-xl border px-3 py-1.5 text-xs"
+                    />
+                    <button type="submit" className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800">
+                      Balas
+                    </button>
+                  </form>
+                )}
               </div>
             ))}
             {threads.length === 0 && <div className="rounded-2xl border border-dashed bg-white p-10 text-center text-xs text-slate-400">Tidak ada pesan pada folder {folder}.</div>}
@@ -310,20 +340,36 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
             onSubmit={async (e) => {
               e.preventDefault();
               if (liveConnected) {
-                await api.put('/messaging-channels', { channel: chType, providerName: chProvider, apiKeyOrConfig: chApiKey, isActive: chActive });
+                await api.put('/messaging-channels', { channel: chType, providerName: chProvider, apiKeyOrConfig: chApiKey, webhookSecret: chWebhookSecret || null, isActive: chActive });
                 await loadTemplatesAndChannels();
                 setChApiKey('');
+                setChWebhookSecret('');
               }
             }}
             className="space-y-3 rounded-2xl border bg-white p-5 lg:col-span-5"
             style={{ borderColor: 'var(--border-default)' }}
           >
-            <h2 className="font-bold text-sm">Konfigurasi Gateway Channel (Terenkripsi)</h2>
+            <h2 className="font-bold text-sm">Konfigurasi Gateway &amp; Webhook 2-Arah (Terenkripsi)</h2>
             <select value={chType} onChange={(e) => setChType(e.target.value as 'EMAIL' | 'SMS' | 'WHATSAPP')} className="w-full rounded-xl border px-3 py-2 text-sm">
-              <option value="WHATSAPP">WHATSAPP</option><option value="EMAIL">EMAIL (SMTP/SES)</option><option value="SMS">SMS Gateway</option>
+              <option value="WHATSAPP">WHATSAPP (2-Arah Outbound + Inbound Webhook)</option><option value="EMAIL">EMAIL (SMTP/SES)</option><option value="SMS">SMS Gateway</option>
             </select>
             <input required placeholder="Nama Provider (mis. Meta Cloud API / Mailgun / Fonnte)" value={chProvider} onChange={(e) => setChProvider(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm" />
             <textarea required rows={3} placeholder='JSON Gateway atau API Key, mis: {"webhookUrl":"https://api.fonnte.com/send","apiKey":"..."} atau SMTP {"host":"...","port":587,"username":"...","password":"..."}' value={chApiKey} onChange={(e) => setChApiKey(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-xs font-mono" />
+            {chType === 'WHATSAPP' && (
+              <div className="space-y-1.5 rounded-xl bg-emerald-50/70 p-3 text-xs">
+                <input
+                  type="password"
+                  placeholder="Webhook Secret Inbound (opsional, header X-Webhook-Secret)"
+                  value={chWebhookSecret}
+                  onChange={(e) => setChWebhookSecret(e.target.value)}
+                  className="w-full rounded-lg border bg-white px-2.5 py-1.5"
+                />
+                <div className="text-[11px] text-emerald-900">
+                  URL Webhook Inbound Gateway WA: <code className="rounded bg-white px-1.5 py-0.5 font-mono">/api/v1/public/webhooks/whatsapp/assya-clinic</code>
+                  <div className="mt-0.5 text-emerald-700">Mendukung balasan klien otomatis ke <strong>Inbox</strong> + konfirmasi booking via balasan <strong>&quot;YA&quot;</strong> / <strong>&quot;BATAL&quot;</strong>.</div>
+                </div>
+              </div>
+            )}
             <label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={chActive} onChange={(e) => setChActive(e.target.checked)} /> Aktifkan Pengiriman Channel</label>
             <button type="submit" className="w-full rounded-xl bg-teal-700 py-2 text-xs font-semibold text-white">Simpan Konfigurasi Channel</button>
           </form>

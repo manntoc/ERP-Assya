@@ -34,6 +34,7 @@ const LocationsView = lazy(() => import('./modules/LocationsView').then((m) => (
 const MessageHubView = lazy(() => import('./modules/MessageHubView').then((m) => ({ default: m.MessageHubView })));
 const ProductsView = lazy(() => import('./modules/ProductsView').then((m) => ({ default: m.ProductsView })));
 const PublicBookingView = lazy(() => import('./modules/PublicBookingView').then((m) => ({ default: m.PublicBookingView })));
+const PublicOwnerPortalView = lazy(() => import('./modules/PublicOwnerPortalView').then((m) => ({ default: m.PublicOwnerPortalView })));
 const PromotionsView = lazy(() => import('./modules/PromotionsView').then((m) => ({ default: m.PromotionsView })));
 const QueueBoardView = lazy(() => import('./modules/QueueBoardView').then((m) => ({ default: m.QueueBoardView })));
 const ReportsView = lazy(() => import('./modules/ReportsView').then((m) => ({ default: m.ReportsView })));
@@ -578,6 +579,14 @@ export function App() {
     );
   }
 
+  if (routeState.subSection === 'PUBLIC_OWNER_PORTAL' && routeState.entityId) {
+    return (
+      <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Portal Pemilik Hewan...</div>}>
+        <PublicOwnerPortalView slug={routeState.entityId} />
+      </Suspense>
+    );
+  }
+
   if (authChecking) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6" style={{ backgroundColor: 'var(--bg-canvas)' }}>
@@ -794,6 +803,8 @@ export function App() {
               locations={locations}
               liveConnected={liveConnected}
               restrictToOwnBookings={session?.restrictToOwnBookings ?? false}
+              currentStaffId={session?.staffId ?? null}
+              currentStaffName={session?.staffName ?? ''}
               routeState={routeState}
               clinicBranding={clinicBranding}
               onCreateAppointment={handleCreateAppointment}
@@ -812,6 +823,7 @@ export function App() {
               locations={locations}
               appointments={appointments}
               invoices={invoices}
+              clinicBranding={clinicBranding}
               liveConnected={liveConnected}
               onRefresh={() => syncFromApi(activeLocationId)}
               onCreateCustomer={handleCreateCustomer}

@@ -80,7 +80,15 @@ class FinanceController extends Controller
             foreach ($cartRows as $cr) {
                 $refId = $cr->item_kind === 'SERVICE' ? $cr->service_id : $cr->product_id;
                 if ($refId) {
-                    $autoItems[] = ['itemKind' => $cr->item_kind, 'itemRefId' => $refId, 'quantity' => (float) $cr->quantity];
+                    $autoItems[] = [
+                        'itemKind' => $cr->item_kind,
+                        'itemRefId' => $refId,
+                        'quantity' => (float) $cr->quantity,
+                        'stockDeducted' => (bool) ($cr->stock_deducted ?? false),
+                        'hasCustomPrice' => ($cr->source_ref_type ?? null) === 'DAILY_CAGE_RATE',
+                        'customUnitPrice' => (float) $cr->unit_price,
+                        'customDescription' => $cr->description,
+                    ];
                 }
             }
             $validated['items'] = $autoItems;
@@ -109,8 +117,12 @@ class FinanceController extends Controller
                         ->where('service_id', $svc->id)
                         ->where('location_id', $validated['locationId'])
                         ->value('price_override');
-                    $unitPrice = $locOverride !== null ? (float) $locOverride : (float) $svc->base_price;
-                    $desc = $svc->name;
+                    $unitPrice = ! empty($item['hasCustomPrice'])
+                        ? (float) $item['customUnitPrice']
+                        : ($locOverride !== null ? (float) $locOverride : (float) $svc->base_price);
+                    $desc = ! empty($item['hasCustomPrice']) && ! empty($item['customDescription'])
+                        ? (string) $item['customDescription']
+                        : $svc->name;
                     $taxRateId = $svc->tax_rate_id;
                 } elseif ($item['itemKind'] === 'BUNDLE') {
                     $bnd = DB::table('product_bundles')->where('id', $item['itemRefId'])->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
@@ -287,6 +299,9 @@ class FinanceController extends Controller
             // Expand PRODUCT and BUNDLE product components for FEFO batch & ledger deduction
             $productDeductions = [];
             foreach ($validated['items'] as $item) {
+                if (! empty($item['stockDeducted'])) {
+                    continue;
+                }
                 $qty = (float) $item['quantity'];
                 if ($item['itemKind'] === 'PRODUCT') {
                     $productDeductions[] = ['productId' => $item['itemRefId'], 'qty' => $qty];

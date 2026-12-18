@@ -4,6 +4,7 @@ namespace App\Domains\INT\Controllers;
 
 use App\Domains\CAL\Services\ReminderAutomationService;
 use App\Domains\IAM\Services\AuditLogger;
+use App\Domains\INT\Services\MediaStorageService;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -792,17 +793,103 @@ class DashboardReportController extends Controller
         return $token;
     }
 
-    public function uploadMedia(Request $request): JsonResponse
+    public function mediaStorageConfig(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $cfg = DB::table('media_storage_configs')->where('tenant_id', $ctx['tenantId'])->first();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'driver' => $cfg->driver ?? 'PUBLIC_LOCAL',
+                'endpointUrl' => $cfg->endpoint_url ?? '',
+                'region' => $cfg->region ?? 'auto',
+                'bucketName' => $cfg->bucket_name ?? '',
+                'publicBaseUrl' => $cfg->public_base_url ?? '',
+                'pathPrefix' => $cfg->path_prefix ?? 'assya-media',
+                'isActive' => (bool) ($cfg->is_active ?? false),
+                'hasCredentials' => ! empty($cfg?->access_key_encrypted) && ! empty($cfg?->secret_key_encrypted),
+            ],
+        ]);
+    }
+
+    public function updateMediaStorageConfig(Request $request): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
         $validated = $request->validate([
-            'file' => ['required', 'file', 'max:5120'],
+            'driver' => ['required', 'in:PUBLIC_LOCAL,S3_COMPATIBLE'],
+            'endpointUrl' => ['nullable', 'url', 'max:255'],
+            'region' => ['nullable', 'string', 'max:60'],
+            'bucketName' => ['nullable', 'string', 'max:120'],
+            'publicBaseUrl' => ['nullable', 'url', 'max:255'],
+            'pathPrefix' => ['nullable', 'string', 'max:100'],
+            'accessKey' => ['nullable', 'string', 'max:255'],
+            'secretKey' => ['nullable', 'string', 'max:255'],
+            'isActive' => ['required', 'boolean'],
+        ]);
+
+        $existing = DB::table('media_storage_configs')->where('tenant_id', $ctx['tenantId'])->first();
+        $accessEnc = ! empty($validated['accessKey'])
+            ? encrypt($validated['accessKey'])
+            : ($existing?->access_key_encrypted);
+        $secretEnc = ! empty($validated['secretKey'])
+            ? encrypt($validated['secretKey'])
+            : ($existing?->secret_key_encrypted);
+
+        DB::table('media_storage_configs')->updateOrInsert(
+            ['tenant_id' => $ctx['tenantId']],
+            [
+                'id' => $existing->id ?? (string) Str::uuid(),
+                'driver' => $validated['driver'],
+                'endpoint_url' => ! empty($validated['endpointUrl']) ? rtrim($validated['endpointUrl'], '/') : null,
+                'region' => $validated['region'] ?: 'auto',
+                'bucket_name' => $validated['bucketName'] ?: null,
+                'public_base_url' => ! empty($validated['publicBaseUrl']) ? rtrim($validated['publicBaseUrl'], '/') : null,
+                'path_prefix' => trim((string) ($validated['pathPrefix'] ?? 'assya-media'), '/') ?: 'assya-media',
+                'access_key_encrypted' => $accessEnc,
+                'secret_key_encrypted' => $secretEnc,
+                'is_active' => $validated['isActive'],
+                'created_at' => $existing->created_at ?? now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INT', 'media_storage_configs', $ctx['tenantId'], 'STORAGE_CONFIGURED', null, [
+            'driver' => $validated['driver'],
+            'bucketName' => $validated['bucketName'] ?? null,
+            'isActive' => $validated['isActive'],
+        ], $request);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'driver' => $validated['driver'],
+                'isActive' => $validated['isActive'],
+                'hasCredentials' => ! empty($accessEnc) && ! empty($secretEnc),
+            ],
+        ]);
+    }
+
+    public function uploadMedia(Request $request, MediaStorageService $storage): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'file' => ['required', 'file', 'max:10240'],
             'entityType' => ['nullable', 'string', 'max:60'],
             'entityId' => ['nullable', 'uuid'],
         ]);
 
-        $path = $request->file('file')->store("uploads/{$ctx['tenantId']}", 'public');
-        $url = '/storage/' . $path;
+        try {
+            $stored = $storage->storeUploadedFile($request->file('file'), $ctx['tenantId'], 'uploads');
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'MEDIA_UPLOAD_FAILED', 'message' => $e->getMessage()],
+            ], 502);
+        }
+
+        $url = $stored['url'];
+        $path = $stored['path'];
 
         if (($validated['entityType'] ?? '') === 'customer_sub_account' && ! empty($validated['entityId'])) {
             DB::table('customer_sub_accounts')->where('id', $validated['entityId'])->where('tenant_id', $ctx['tenantId'])->update(['photo_url' => $url, 'updated_at' => now()]);
@@ -810,7 +897,16 @@ class DashboardReportController extends Controller
             DB::table('clinic_expenses')->where('id', $validated['entityId'])->where('tenant_id', $ctx['tenantId'])->update(['receipt_url' => $url, 'updated_at' => now()]);
         }
 
-        return response()->json(['success' => true, 'data' => ['url' => $url, 'path' => $path]], 201);
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'url' => $url,
+                'path' => $path,
+                'driver' => $stored['driver'],
+                'mimeType' => $stored['mimeType'],
+                'sizeBytes' => $stored['sizeBytes'],
+            ],
+        ], 201);
     }
 
     // --- SYSTEM ANNOUNCEMENTS & QUICK LEARNING ---

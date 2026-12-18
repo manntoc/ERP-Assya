@@ -2357,4 +2357,521 @@ class ProductInventoryController extends Controller
         }
         return $created;
     }
+
+    // --- JALUR 5: SCHEDULED STOCK OPNAME SESSIONS ---
+    public function stockOpnames(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $locationId = $request->query('locationId');
+
+        $sessions = DB::table('stock_opname_sessions as so')
+            ->join('locations as l', 'l.id', '=', 'so.location_id')
+            ->where('so.tenant_id', $ctx['tenantId'])
+            ->when($locationId, fn ($q) => $q->where('so.location_id', $locationId))
+            ->select('so.*', 'l.name as location_name')
+            ->orderByDesc('so.created_at')
+            ->limit(40)
+            ->get();
+
+        $sessionIds = $sessions->pluck('id')->all();
+        $itemsBySession = empty($sessionIds)
+            ? collect()
+            : DB::table('stock_opname_items as soi')
+                ->join('products as p', 'p.id', '=', 'soi.product_id')
+                ->whereIn('soi.opname_id', $sessionIds)
+                ->select('soi.*', 'p.name as product_name', 'p.sku', 'p.unit_name')
+                ->orderBy('p.name')
+                ->get()
+                ->groupBy('opname_id');
+
+        $data = $sessions->map(function ($s) use ($itemsBySession) {
+            $items = $itemsBySession->get($s->id, collect())->map(fn ($it) => [
+                'id' => $it->id,
+                'productId' => $it->product_id,
+                'productName' => $it->product_name,
+                'sku' => $it->sku,
+                'unitName' => $it->unit_name,
+                'systemQty' => (float) $it->system_qty,
+                'countedQty' => $it->counted_qty !== null ? (float) $it->counted_qty : null,
+                'varianceQty' => (float) $it->variance_qty,
+                'unitCost' => (float) $it->unit_cost,
+                'reasonNotes' => $it->reason_notes,
+            ])->values();
+
+            return [
+                'id' => $s->id,
+                'opnameNumber' => $s->opname_number,
+                'locationId' => $s->location_id,
+                'locationName' => $s->location_name,
+                'title' => $s->title,
+                'scheduledDate' => $s->scheduled_date,
+                'status' => $s->status,
+                'notes' => $s->notes,
+                'finalizedAt' => $s->finalized_at,
+                'itemsCount' => $items->count(),
+                'varianceItemsCount' => $items->filter(fn ($i) => abs($i['varianceQty']) > 0.0001)->count(),
+                'items' => $items,
+            ];
+        });
+
+        return response()->json(['success' => true, 'data' => $data]);
+    }
+
+    public function storeStockOpname(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'locationId' => ['required', 'uuid'],
+            'title' => ['required', 'string', 'max:160'],
+            'scheduledDate' => ['required', 'date'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'productIds' => ['nullable', 'array'],
+            'productIds.*' => ['uuid'],
+        ]);
+
+        DB::table('locations')
+            ->where('id', $validated['locationId'])
+            ->where('tenant_id', $ctx['tenantId'])
+            ->whereNull('deleted_at')
+            ->firstOrFail();
+
+        $products = DB::table('products')
+            ->where('tenant_id', $ctx['tenantId'])
+            ->whereNull('deleted_at')
+            ->where('product_type', 'STANDARD')
+            ->where('track_inventory', true)
+            ->when(! empty($validated['productIds']), fn ($q) => $q->whereIn('id', $validated['productIds']))
+            ->orderBy('name')
+            ->get(['id', 'cost_price']);
+
+        if ($products->isEmpty()) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'NO_PRODUCTS', 'message' => 'Tidak ada produk berinventori untuk dimasukkan ke sesi Stock Opname.'],
+            ], 422);
+        }
+
+        $stocks = DB::table('product_location_stocks')
+            ->where('tenant_id', $ctx['tenantId'])
+            ->where('location_id', $validated['locationId'])
+            ->whereIn('product_id', $products->pluck('id')->all())
+            ->pluck('qty_on_hand', 'product_id');
+
+        $opnameId = (string) Str::uuid();
+        $opnameNo = 'OPN-' . now()->format('Ymd') . '-' . strtoupper(Str::random(4));
+
+        DB::transaction(function () use ($ctx, $validated, $products, $stocks, $opnameId, $opnameNo) {
+            DB::table('stock_opname_sessions')->insert([
+                'id' => $opnameId,
+                'tenant_id' => $ctx['tenantId'],
+                'location_id' => $validated['locationId'],
+                'opname_number' => $opnameNo,
+                'title' => $validated['title'],
+                'scheduled_date' => $validated['scheduledDate'],
+                'status' => 'IN_PROGRESS',
+                'notes' => $validated['notes'] ?? null,
+                'created_by' => $ctx['userId'],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            foreach ($products as $p) {
+                $sysQty = (float) ($stocks[$p->id] ?? 0);
+                DB::table('stock_opname_items')->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $ctx['tenantId'],
+                    'opname_id' => $opnameId,
+                    'product_id' => $p->id,
+                    'system_qty' => $sysQty,
+                    'counted_qty' => $sysQty,
+                    'variance_qty' => 0,
+                    'unit_cost' => (float) ($p->cost_price ?? 0),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        });
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INV', 'stock_opname_sessions', $opnameId, 'OPNAME_CREATED', null, ['opnameNumber' => $opnameNo, 'items' => $products->count()], $request);
+
+        return response()->json(['success' => true, 'data' => ['id' => $opnameId, 'opnameNumber' => $opnameNo]], 201);
+    }
+
+    public function updateStockOpnameCounts(Request $request, string $opnameId): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $session = DB::table('stock_opname_sessions')
+            ->where('id', $opnameId)
+            ->where('tenant_id', $ctx['tenantId'])
+            ->firstOrFail();
+
+        if ($session->status !== 'IN_PROGRESS') {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'OPNAME_CLOSED', 'message' => 'Sesi Stock Opname sudah ditutup dan tidak dapat diubah.'],
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.productId' => ['required', 'uuid'],
+            'items.*.countedQty' => ['required', 'numeric', 'min:0'],
+            'items.*.reasonNotes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        DB::transaction(function () use ($ctx, $session, $validated) {
+            foreach ($validated['items'] as $entry) {
+                $row = DB::table('stock_opname_items')
+                    ->where('opname_id', $session->id)
+                    ->where('tenant_id', $ctx['tenantId'])
+                    ->where('product_id', $entry['productId'])
+                    ->first();
+                if (! $row) {
+                    continue;
+                }
+                $counted = (float) $entry['countedQty'];
+                $variance = round($counted - (float) $row->system_qty, 4);
+                DB::table('stock_opname_items')->where('id', $row->id)->update([
+                    'counted_qty' => $counted,
+                    'variance_qty' => $variance,
+                    'reason_notes' => $entry['reasonNotes'] ?? $row->reason_notes,
+                    'updated_at' => now(),
+                ]);
+            }
+        });
+
+        return response()->json(['success' => true, 'data' => ['updated' => true]]);
+    }
+
+    public function finalizeStockOpname(Request $request, string $opnameId): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $session = DB::table('stock_opname_sessions')
+            ->where('id', $opnameId)
+            ->where('tenant_id', $ctx['tenantId'])
+            ->firstOrFail();
+
+        if ($session->status !== 'IN_PROGRESS') {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'OPNAME_CLOSED', 'message' => 'Sesi Stock Opname sudah diposting sebelumnya.'],
+            ], 422);
+        }
+
+        $adjustedCount = 0;
+        DB::transaction(function () use ($ctx, $session, &$adjustedCount) {
+            $items = DB::table('stock_opname_items')
+                ->where('opname_id', $session->id)
+                ->where('tenant_id', $ctx['tenantId'])
+                ->get();
+
+            foreach ($items as $item) {
+                if ($item->counted_qty === null) {
+                    continue;
+                }
+                $counted = (float) $item->counted_qty;
+                $stockRow = DB::table('product_location_stocks')
+                    ->where('location_id', $session->location_id)
+                    ->where('product_id', $item->product_id)
+                    ->first();
+                $currentQty = (float) ($stockRow->qty_on_hand ?? 0);
+                $delta = round($counted - $currentQty, 4);
+
+                DB::table('stock_opname_items')->where('id', $item->id)->update([
+                    'system_qty' => $currentQty,
+                    'variance_qty' => $delta,
+                    'updated_at' => now(),
+                ]);
+
+                if (abs($delta) < 0.0001) {
+                    continue;
+                }
+
+                $batchId = $delta > 0
+                    ? $this->upsertBatch($ctx['tenantId'], $session->location_id, $item->product_id, $session->opname_number, null, (float) $item->unit_cost, $delta)
+                    : $this->deductBatchFefo($ctx['tenantId'], $session->location_id, $item->product_id, abs($delta));
+
+                $this->upsertLocationStock($ctx['tenantId'], $session->location_id, $item->product_id, $stockRow, $counted);
+
+                DB::table('stock_ledger_entries')->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $ctx['tenantId'],
+                    'location_id' => $session->location_id,
+                    'product_id' => $item->product_id,
+                    'batch_id' => $batchId,
+                    'movement_type' => 'STOCK_OPNAME',
+                    'qty_delta' => $delta,
+                    'qty_after' => $counted,
+                    'unit_cost' => (float) $item->unit_cost,
+                    'reference_type' => 'STOCK_OPNAME',
+                    'reference_id' => $session->id,
+                    'notes' => trim($session->opname_number . ($item->reason_notes ? ": {$item->reason_notes}" : '')),
+                    'created_by' => $ctx['userId'],
+                    'created_at' => now(),
+                ]);
+
+                $adjustedCount++;
+            }
+
+            DB::table('stock_opname_sessions')->where('id', $session->id)->update([
+                'status' => 'COMPLETED',
+                'finalized_by' => $ctx['userId'],
+                'finalized_at' => now(),
+                'updated_at' => now(),
+            ]);
+        });
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INV', 'stock_opname_sessions', $session->id, 'OPNAME_FINALIZED', null, ['adjustedItems' => $adjustedCount], $request);
+
+        return response()->json(['success' => true, 'data' => ['status' => 'COMPLETED', 'adjustedItems' => $adjustedCount]]);
+    }
+
+    // --- JALUR 5: MULTI-STAGE INTER-BRANCH STOCK TRANSFERS ---
+    public function stockTransfers(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $orders = DB::table('stock_transfer_orders as sto')
+            ->join('locations as src', 'src.id', '=', 'sto.source_location_id')
+            ->join('locations as dst', 'dst.id', '=', 'sto.target_location_id')
+            ->where('sto.tenant_id', $ctx['tenantId'])
+            ->select('sto.*', 'src.name as source_location_name', 'dst.name as target_location_name')
+            ->orderByDesc('sto.created_at')
+            ->limit(40)
+            ->get();
+
+        $orderIds = $orders->pluck('id')->all();
+        $itemsByOrder = empty($orderIds)
+            ? collect()
+            : DB::table('stock_transfer_items as sti')
+                ->join('products as p', 'p.id', '=', 'sti.product_id')
+                ->whereIn('sti.transfer_id', $orderIds)
+                ->select('sti.*', 'p.name as product_name', 'p.sku', 'p.unit_name')
+                ->get()
+                ->groupBy('transfer_id');
+
+        $data = $orders->map(fn ($o) => [
+            'id' => $o->id,
+            'transferNumber' => $o->transfer_number,
+            'sourceLocationId' => $o->source_location_id,
+            'sourceLocationName' => $o->source_location_name,
+            'targetLocationId' => $o->target_location_id,
+            'targetLocationName' => $o->target_location_name,
+            'status' => $o->status,
+            'notes' => $o->notes,
+            'shippedAt' => $o->shipped_at,
+            'receivedAt' => $o->received_at,
+            'createdAt' => (string) $o->created_at,
+            'items' => $itemsByOrder->get($o->id, collect())->map(fn ($it) => [
+                'id' => $it->id,
+                'productId' => $it->product_id,
+                'productName' => $it->product_name,
+                'sku' => $it->sku,
+                'unitName' => $it->unit_name,
+                'requestedQty' => (float) $it->requested_qty,
+                'shippedQty' => (float) $it->shipped_qty,
+                'receivedQty' => (float) $it->received_qty,
+                'unitCost' => (float) $it->unit_cost,
+                'batchNumber' => $it->batch_number,
+                'expiryDate' => $it->expiry_date,
+            ])->values(),
+        ]);
+
+        return response()->json(['success' => true, 'data' => $data]);
+    }
+
+    public function storeStockTransfer(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'sourceLocationId' => ['required', 'uuid'],
+            'targetLocationId' => ['required', 'uuid', 'different:sourceLocationId'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.productId' => ['required', 'uuid'],
+            'items.*.requestedQty' => ['required', 'numeric', 'gt:0'],
+            'items.*.batchNumber' => ['nullable', 'string', 'max:80'],
+            'items.*.expiryDate' => ['nullable', 'date'],
+        ]);
+
+        DB::table('locations')->where('id', $validated['sourceLocationId'])->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+        DB::table('locations')->where('id', $validated['targetLocationId'])->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+
+        $transferId = (string) Str::uuid();
+        $transferNo = 'TRF-' . now()->format('Ymd') . '-' . strtoupper(Str::random(4));
+
+        DB::transaction(function () use ($ctx, $validated, $transferId, $transferNo) {
+            DB::table('stock_transfer_orders')->insert([
+                'id' => $transferId,
+                'tenant_id' => $ctx['tenantId'],
+                'transfer_number' => $transferNo,
+                'source_location_id' => $validated['sourceLocationId'],
+                'target_location_id' => $validated['targetLocationId'],
+                'status' => 'REQUESTED',
+                'notes' => $validated['notes'] ?? null,
+                'requested_by' => $ctx['userId'],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            foreach ($validated['items'] as $it) {
+                $prod = DB::table('products')
+                    ->where('id', $it['productId'])
+                    ->where('tenant_id', $ctx['tenantId'])
+                    ->whereNull('deleted_at')
+                    ->firstOrFail();
+
+                DB::table('stock_transfer_items')->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $ctx['tenantId'],
+                    'transfer_id' => $transferId,
+                    'product_id' => $prod->id,
+                    'requested_qty' => (float) $it['requestedQty'],
+                    'shipped_qty' => 0,
+                    'received_qty' => 0,
+                    'unit_cost' => (float) ($prod->cost_price ?? 0),
+                    'batch_number' => $it['batchNumber'] ?? null,
+                    'expiry_date' => $it['expiryDate'] ?? null,
+                ]);
+            }
+        });
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INV', 'stock_transfer_orders', $transferId, 'TRANSFER_REQUESTED', null, ['transferNumber' => $transferNo], $request);
+
+        return response()->json(['success' => true, 'data' => ['id' => $transferId, 'transferNumber' => $transferNo, 'status' => 'REQUESTED']], 201);
+    }
+
+    public function transitionStockTransfer(Request $request, string $transferId): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'action' => ['required', 'in:SHIP,RECEIVE,REJECT'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $order = DB::table('stock_transfer_orders')
+            ->where('id', $transferId)
+            ->where('tenant_id', $ctx['tenantId'])
+            ->firstOrFail();
+
+        $action = $validated['action'];
+        if ($action === 'SHIP' && $order->status !== 'REQUESTED') {
+            return response()->json(['success' => false, 'error' => ['code' => 'INVALID_STAGE', 'message' => 'Hanya permintaan berstatus REQUESTED yang dapat dikirim.']], 422);
+        }
+        if ($action === 'REJECT' && $order->status !== 'REQUESTED') {
+            return response()->json(['success' => false, 'error' => ['code' => 'INVALID_STAGE', 'message' => 'Hanya permintaan berstatus REQUESTED yang dapat ditolak.']], 422);
+        }
+        if ($action === 'RECEIVE' && $order->status !== 'IN_TRANSIT') {
+            return response()->json(['success' => false, 'error' => ['code' => 'INVALID_STAGE', 'message' => 'Hanya pengiriman berstatus IN_TRANSIT yang dapat diterima.']], 422);
+        }
+
+        $settings = DB::table('product_settings')->where('tenant_id', $ctx['tenantId'])->first();
+        $allowNegative = (bool) ($settings->allow_negative_stock ?? false);
+        $nextStatus = match ($action) {
+            'SHIP' => 'IN_TRANSIT',
+            'RECEIVE' => 'RECEIVED',
+            default => 'REJECTED',
+        };
+
+        try {
+            DB::transaction(function () use ($ctx, $order, $action, $nextStatus, $allowNegative) {
+                $items = DB::table('stock_transfer_items')
+                    ->where('transfer_id', $order->id)
+                    ->where('tenant_id', $ctx['tenantId'])
+                    ->get();
+
+                if ($action === 'SHIP') {
+                    foreach ($items as $item) {
+                        $shipQty = (float) $item->requested_qty;
+                        $srcRow = DB::table('product_location_stocks')
+                            ->where('location_id', $order->source_location_id)
+                            ->where('product_id', $item->product_id)
+                            ->first();
+                        $srcQty = (float) ($srcRow->qty_on_hand ?? 0);
+                        if (! $allowNegative && ($srcQty - $shipQty) < 0) {
+                            throw new \DomainException('Stok cabang asal tidak mencukupi untuk pengiriman transfer.');
+                        }
+                        $newSrcQty = $srcQty - $shipQty;
+                        $batchId = $this->deductBatchFefo($ctx['tenantId'], $order->source_location_id, $item->product_id, $shipQty);
+                        $this->upsertLocationStock($ctx['tenantId'], $order->source_location_id, $item->product_id, $srcRow, $newSrcQty);
+
+                        DB::table('stock_transfer_items')->where('id', $item->id)->update(['shipped_qty' => $shipQty]);
+                        DB::table('stock_ledger_entries')->insert([
+                            'id' => (string) Str::uuid(),
+                            'tenant_id' => $ctx['tenantId'],
+                            'location_id' => $order->source_location_id,
+                            'product_id' => $item->product_id,
+                            'batch_id' => $batchId,
+                            'movement_type' => 'TRANSFER_OUT',
+                            'qty_delta' => -$shipQty,
+                            'qty_after' => $newSrcQty,
+                            'unit_cost' => (float) $item->unit_cost,
+                            'reference_type' => 'STOCK_TRANSFER',
+                            'reference_id' => $order->id,
+                            'notes' => "Kirim Transfer {$order->transfer_number}",
+                            'created_by' => $ctx['userId'],
+                            'created_at' => now(),
+                        ]);
+                    }
+
+                    DB::table('stock_transfer_orders')->where('id', $order->id)->update([
+                        'status' => 'IN_TRANSIT',
+                        'shipped_by' => $ctx['userId'],
+                        'shipped_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                } elseif ($action === 'RECEIVE') {
+                    foreach ($items as $item) {
+                        $recvQty = (float) ($item->shipped_qty > 0 ? $item->shipped_qty : $item->requested_qty);
+                        $dstRow = DB::table('product_location_stocks')
+                            ->where('location_id', $order->target_location_id)
+                            ->where('product_id', $item->product_id)
+                            ->first();
+                        $newDstQty = (float) ($dstRow->qty_on_hand ?? 0) + $recvQty;
+                        $batchNo = $item->batch_number ?: ($order->transfer_number . '-RCV');
+                        $batchId = $this->upsertBatch($ctx['tenantId'], $order->target_location_id, $item->product_id, $batchNo, $item->expiry_date, (float) $item->unit_cost, $recvQty);
+                        $this->upsertLocationStock($ctx['tenantId'], $order->target_location_id, $item->product_id, $dstRow, $newDstQty);
+
+                        DB::table('stock_transfer_items')->where('id', $item->id)->update(['received_qty' => $recvQty]);
+                        DB::table('stock_ledger_entries')->insert([
+                            'id' => (string) Str::uuid(),
+                            'tenant_id' => $ctx['tenantId'],
+                            'location_id' => $order->target_location_id,
+                            'product_id' => $item->product_id,
+                            'batch_id' => $batchId,
+                            'movement_type' => 'TRANSFER_IN',
+                            'qty_delta' => $recvQty,
+                            'qty_after' => $newDstQty,
+                            'unit_cost' => (float) $item->unit_cost,
+                            'reference_type' => 'STOCK_TRANSFER',
+                            'reference_id' => $order->id,
+                            'notes' => "Terima Transfer {$order->transfer_number}",
+                            'created_by' => $ctx['userId'],
+                            'created_at' => now(),
+                        ]);
+                    }
+
+                    DB::table('stock_transfer_orders')->where('id', $order->id)->update([
+                        'status' => 'RECEIVED',
+                        'received_by' => $ctx['userId'],
+                        'received_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                } else {
+                    DB::table('stock_transfer_orders')->where('id', $order->id)->update([
+                        'status' => 'REJECTED',
+                        'updated_at' => now(),
+                    ]);
+                }
+            });
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'INSUFFICIENT_SOURCE_STOCK', 'message' => $e->getMessage()],
+            ], 422);
+        }
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INV', 'stock_transfer_orders', $order->id, "TRANSFER_{$action}", ['status' => $order->status], ['status' => $nextStatus], $request);
+
+        return response()->json(['success' => true, 'data' => ['id' => $order->id, 'status' => $nextStatus]]);
+    }
 }

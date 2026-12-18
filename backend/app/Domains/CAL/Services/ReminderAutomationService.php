@@ -35,6 +35,7 @@ class ReminderAutomationService
                 'BOOKING_H1' => 0,
                 'PRODUCT_REMINDER' => 0,
                 'PACKAGE_EXPIRY' => 0,
+                'VACCINE_BOOSTER' => 0,
             ],
         ];
 
@@ -43,6 +44,7 @@ class ReminderAutomationService
             $this->processTomorrowBookings((string) $tid, $summary);
             $this->processProductCareReminders((string) $tid, $summary);
             $this->processExpiringPackages((string) $tid, $summary);
+            $this->processVaccineBoosters((string) $tid, $summary);
         }
 
         return $summary;
@@ -225,6 +227,69 @@ class ReminderAutomationService
                 $pkg->customer_id,
                 $channel,
                 "Masa Berlaku Paket {$pkg->package_name} Hampir Habis",
+                $body,
+                $summary,
+            );
+        }
+    }
+
+    /**
+     * Dispatch H-3 to H-0 booster reminders for patient_vaccinations when no pending customer_reminder already covers today.
+     *
+     * @param array{processed: int, sent: int, failed: int, breakdown: array<string, int>} $summary
+     */
+    private function processVaccineBoosters(string $tenantId, array &$summary): void
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('patient_vaccinations')) {
+            return;
+        }
+
+        $today = now()->toDateString();
+        $horizon = now()->addDays(3)->toDateString();
+
+        $dueVaccines = DB::table('patient_vaccinations as pv')
+            ->join('customers as c', 'c.id', '=', 'pv.customer_id')
+            ->join('customer_sub_accounts as sa', 'sa.id', '=', 'pv.sub_account_id')
+            ->where('pv.tenant_id', $tenantId)
+            ->whereNotNull('pv.next_due_date')
+            ->whereBetween('pv.next_due_date', [$today, $horizon])
+            ->select(
+                'pv.id',
+                'pv.customer_id',
+                'pv.vaccine_name',
+                'pv.next_due_date',
+                'pv.reminder_id',
+                'c.first_name',
+                'c.last_name',
+                'sa.name as pet_name',
+            )
+            ->get();
+
+        foreach ($dueVaccines as $vac) {
+            if ($vac->reminder_id) {
+                $remHandledToday = DB::table('reminder_dispatch_logs')
+                    ->where('tenant_id', $tenantId)
+                    ->where('reminder_kind', 'CUSTOMER_REMINDER')
+                    ->where('source_id', $vac->reminder_id)
+                    ->where('dispatched_on', $today)
+                    ->exists();
+                if ($remHandledToday) {
+                    continue;
+                }
+            }
+
+            $channel = $this->preferredCustomerChannel($tenantId, $vac->customer_id);
+            $ownerName = trim("{$vac->first_name} {$vac->last_name}");
+            $dueFormatted = Carbon::parse($vac->next_due_date)->format('d M Y');
+            $body = "Halo {$ownerName}, jadwal vaksinasi/booster {$vac->vaccine_name} untuk {$vac->pet_name} jatuh pada {$dueFormatted}. Silakan reservasi kunjungan melalui portal klinik kami.";
+
+            $this->dispatchLoggedReminder(
+                $tenantId,
+                'VACCINE_BOOSTER',
+                $vac->id,
+                $vac->customer_id,
+                $channel,
+                "Pengingat Booster Vaksin {$vac->pet_name}",
                 $body,
                 $summary,
             );

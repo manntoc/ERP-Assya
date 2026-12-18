@@ -138,6 +138,11 @@ class LocationQueueController extends Controller
                 'locationName' => $r->location_name,
                 'name' => $r->name,
                 'facilityType' => $r->facility_type,
+                'wardZone' => $r->ward_zone ?? 'GENERAL',
+                'cageStatus' => $r->cage_status ?? 'AVAILABLE',
+                'dailyRate' => (float) ($r->daily_rate ?? 0),
+                'billingServiceId' => $r->billing_service_id ?? null,
+                'lastSterilizedAt' => $r->last_sterilized_at ?? null,
                 'capacity' => (int) $r->capacity,
                 'unitLabel' => $r->unit_label,
                 'status' => $r->status,
@@ -153,6 +158,9 @@ class LocationQueueController extends Controller
             'locationId' => ['required', 'uuid'],
             'name' => ['required', 'string', 'max:120'],
             'facilityType' => ['required', 'in:ROOM,INPATIENT_CAGE,OPERATING_THEATER,EQUIPMENT,GROOMING_STATION'],
+            'wardZone' => ['nullable', 'in:GENERAL,ICU,ISOLATION,BOARDING'],
+            'dailyRate' => ['nullable', 'numeric', 'min:0'],
+            'billingServiceId' => ['nullable', 'uuid'],
             'capacity' => ['required', 'integer', 'min:1'],
             'unitLabel' => ['nullable', 'string', 'max:40'],
         ]);
@@ -164,6 +172,10 @@ class LocationQueueController extends Controller
             'location_id' => $validated['locationId'],
             'name' => $validated['name'],
             'facility_type' => $validated['facilityType'],
+            'ward_zone' => $validated['wardZone'] ?? 'GENERAL',
+            'cage_status' => 'AVAILABLE',
+            'daily_rate' => $validated['dailyRate'] ?? 0,
+            'billing_service_id' => $validated['billingServiceId'] ?? null,
             'capacity' => $validated['capacity'],
             'unit_label' => $validated['unitLabel'] ?? 'Slot',
             'status' => 'ACTIVE',
@@ -181,10 +193,16 @@ class LocationQueueController extends Controller
             'locationId' => ['required', 'uuid'],
             'name' => ['required', 'string', 'max:120'],
             'facilityType' => ['required', 'in:ROOM,INPATIENT_CAGE,OPERATING_THEATER,EQUIPMENT,GROOMING_STATION'],
+            'wardZone' => ['nullable', 'in:GENERAL,ICU,ISOLATION,BOARDING'],
+            'cageStatus' => ['nullable', 'in:AVAILABLE,OCCUPIED,STERILIZATION,MAINTENANCE'],
+            'dailyRate' => ['nullable', 'numeric', 'min:0'],
+            'billingServiceId' => ['nullable', 'uuid'],
             'capacity' => ['required', 'integer', 'min:1'],
             'unitLabel' => ['nullable', 'string', 'max:40'],
             'status' => ['required', 'in:ACTIVE,MAINTENANCE,INACTIVE'],
         ]);
+
+        $existing = DB::table('facilities')->where('id', $facilityId)->where('tenant_id', $ctx['tenantId'])->firstOrFail();
 
         DB::table('facilities')
             ->where('id', $facilityId)
@@ -193,6 +211,10 @@ class LocationQueueController extends Controller
                 'location_id' => $validated['locationId'],
                 'name' => $validated['name'],
                 'facility_type' => $validated['facilityType'],
+                'ward_zone' => $validated['wardZone'] ?? ($existing->ward_zone ?? 'GENERAL'),
+                'cage_status' => $validated['cageStatus'] ?? ($validated['status'] === 'MAINTENANCE' ? 'MAINTENANCE' : ($existing->cage_status ?? 'AVAILABLE')),
+                'daily_rate' => array_key_exists('dailyRate', $validated) ? ($validated['dailyRate'] ?? 0) : ($existing->daily_rate ?? 0),
+                'billing_service_id' => array_key_exists('billingServiceId', $validated) ? $validated['billingServiceId'] : ($existing->billing_service_id ?? null),
                 'capacity' => $validated['capacity'],
                 'unit_label' => $validated['unitLabel'] ?? 'Slot',
                 'status' => $validated['status'],

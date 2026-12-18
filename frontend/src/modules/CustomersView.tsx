@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { BellPlus, CalendarClock, Camera, Check, ClipboardCheck, ExternalLink, GitMerge, ListChecks, PawPrint, Pencil, Plus, ReceiptText, Trash2, UserCheck, Users, Wallet, X } from 'lucide-react';
-import type { AppointmentItem, CustomerItem, LocationItem, SalesInvoiceItem } from '../types/erp';
+import { BellPlus, CalendarClock, Camera, Check, ClipboardCheck, ExternalLink, GitMerge, KeyRound, ListChecks, PawPrint, Pencil, Plus, ReceiptText, Syringe, Trash2, UserCheck, Users, Wallet, X } from 'lucide-react';
+import type { AppointmentItem, ClinicBranding, CustomerItem, LocationItem, SalesInvoiceItem } from '../types/erp';
 import { KrelosesToolbar, exportRowsToCsv } from '../components/KrelosesToolbar';
+import { PatientHealthBookModal } from '../components/PatientHealthBookModal';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
 
@@ -10,6 +11,7 @@ interface CustomersViewProps {
   locations: LocationItem[];
   appointments?: AppointmentItem[];
   invoices?: SalesInvoiceItem[];
+  clinicBranding?: ClinicBranding;
   liveConnected: boolean;
   onRefresh: () => Promise<void>;
   onCreateCustomer: (payload: Record<string, unknown>) => Promise<void>;
@@ -39,6 +41,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   locations,
   appointments = [],
   invoices = [],
+  clinicBranding,
   liveConnected,
   onRefresh,
   onCreateCustomer,
@@ -103,6 +106,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [portalResult, setPortalResult] = useState<string | null>(null);
   const [creditModalOpen, setCreditModalOpen] = useState(false);
   const [creditAmount, setCreditAmount] = useState('200000');
+  const [healthBookPet, setHealthBookPet] = useState<{ id: string; name: string; species?: string | null; breed?: string | null } | null>(null);
+  const [portalAccessData, setPortalAccessData] = useState<{ pin: string; portalPath: string; recordNumber: string } | null>(null);
   const [creditNotes, setCreditNotes] = useState('Deposit uang muka perawatan');
   const [creditLedger, setCreditLedger] = useState<Array<{ id: string; entry_type: string; amount_delta: number; balance_after: number; notes: string | null; created_at: string }>>([]);
   const [custTemplates, setCustTemplates] = useState<CustomerTemplateRow[]>([]);
@@ -319,8 +324,36 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   <div className="flex items-center gap-2"><h2 className="text-lg font-bold">{selected.fullName}</h2><StatusPill status={selected.status} /></div>
                   <div className="mt-1 text-xs text-slate-500 tabular-nums">{selected.recordNumber} • {selected.email}</div>
                 </div>
-                <button type="button" onClick={() => setSubModal(true)} className="inline-flex items-center gap-1 rounded-xl border border-teal-700 px-2.5 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50"><Plus className="h-3.5 w-3.5" /> Pasien</button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!liveConnected}
+                    onClick={async () => {
+                      if (!liveConnected) return;
+                      const res = await api.post<{ pin: string; portalPath: string; recordNumber: string }>(`/customers/${selected.id}/portal-access`);
+                      setPortalAccessData(res);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" /> Akses Portal
+                  </button>
+                  <button type="button" onClick={() => setSubModal(true)} className="inline-flex items-center gap-1 rounded-xl border border-teal-700 px-2.5 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50"><Plus className="h-3.5 w-3.5" /> Pasien</button>
+                </div>
               </div>
+              {portalAccessData && (
+                <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between font-bold text-emerald-950">
+                    <span>PIN &amp; Magic Link Portal Pemilik Hewan</span>
+                    <button type="button" onClick={() => setPortalAccessData(null)}><X className="h-3.5 w-3.5" /></button>
+                  </div>
+                  <div className="text-emerald-900">PIN 6-Digit: <strong className="font-mono text-sm">{portalAccessData.pin}</strong> • Rekam: <strong className="font-mono">{portalAccessData.recordNumber}</strong></div>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 truncate rounded bg-white px-2 py-1 font-mono text-[11px]">{portalAccessData.portalPath}</code>
+                    <button type="button" onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/${portalAccessData.portalPath}`)} className="rounded-lg bg-emerald-700 px-2.5 py-1 font-semibold text-white">Salin Link</button>
+                    <a href={portalAccessData.portalPath} className="rounded-lg border border-emerald-700 bg-white px-2.5 py-1 font-semibold text-emerald-800">Buka</a>
+                  </div>
+                </div>
+              )}
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <div className="rounded-xl bg-slate-50 p-3">
                   <div className="flex items-center justify-between text-xs text-slate-500">
@@ -351,6 +384,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         </div>
                       </div>
                       <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setHealthBookPet({ id: sub.id, name: sub.name, species: sub.species, breed: sub.breed })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-teal-700 px-2 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-50"
+                          title="Buku Kesehatan, Vaksinasi & Hasil Lab"
+                        >
+                          <Syringe className="h-3 w-3" /> Vaksin &amp; Lab
+                        </button>
                         <label className="cursor-pointer rounded p-1 text-slate-600 hover:bg-slate-100" title="Unggah Foto Pasien">
                           <Camera className="h-3.5 w-3.5" />
                           <input
@@ -801,6 +842,19 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {healthBookPet && selected && (
+        <PatientHealthBookModal
+          subAccountId={healthBookPet.id}
+          patientName={healthBookPet.name}
+          ownerName={selected.fullName}
+          species={healthBookPet.species}
+          breed={healthBookPet.breed}
+          clinicBranding={clinicBranding}
+          liveConnected={liveConnected}
+          onClose={() => setHealthBookPet(null)}
+          onUpdated={onRefresh}
+        />
       )}
     </div>
   );

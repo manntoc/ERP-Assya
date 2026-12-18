@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Globe, HeartPulse, Plus, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
+import { Cloud, Download, Globe, HeartPulse, Plus, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
 import type { CustomerItem, LocationItem } from '../types/erp';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
@@ -16,6 +16,7 @@ interface BulkImportErrorRow { id: string; row_number: number; error_message: st
 interface BulkImportJobRow { id: string; moduleKey: string; sourceFilename: string; totalRows: number; importedCount: number; rejectedCount: number; status: string; submittedAt: string; errors: BulkImportErrorRow[]; }
 interface SatusehatLogRow { id: string; resource_type: string; local_entity_id: string; ihs_resource_id: string | null; status: string; error_detail?: string | null; synced_at: string | null; }
 interface SatusehatConfigState { environment: 'SIMULATION' | 'STAGING' | 'PRODUCTION'; organizationId: string; authBaseUrl: string; fhirBaseUrl: string; isActive: boolean; hasCredentials: boolean; }
+interface MediaStorageConfigState { driver: 'PUBLIC_LOCAL' | 'S3_COMPATIBLE'; endpointUrl: string; region: string; bucketName: string; publicBaseUrl: string; pathPrefix: string; isActive: boolean; hasCredentials: boolean; }
 
 export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, customers, liveConnected, onRefresh }) => {
   const [stores, setStores] = useState<SweetpewRow[]>([]);
@@ -42,21 +43,38 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
   const [shClientId, setShClientId] = useState('');
   const [shClientSecret, setShClientSecret] = useState('');
   const [shNotice, setShNotice] = useState<string | null>(null);
+  const [showSatusehat, setShowSatusehat] = useState(false);
+
+  const [storageCfg, setStorageCfg] = useState<MediaStorageConfigState>({
+    driver: 'PUBLIC_LOCAL',
+    endpointUrl: '',
+    region: 'auto',
+    bucketName: '',
+    publicBaseUrl: '',
+    pathPrefix: 'assya-media',
+    isActive: false,
+    hasCredentials: false,
+  });
+  const [s3AccessKey, setS3AccessKey] = useState('');
+  const [s3SecretKey, setS3SecretKey] = useState('');
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
 
   const allSubAccounts = customers.flatMap((c) => c.subAccounts.map((sa) => ({ id: sa.id, label: `${sa.name} (${c.fullName})`, ihs: sa.satusehatIhsId })));
 
   const loadAll = async () => {
     if (!liveConnected) return;
-    const [rows, jobs, logs, cfg] = await Promise.all([
+    const [rows, jobs, logs, cfg, mCfg] = await Promise.all([
       api.get<SweetpewRow[]>('/integrations/sweetpew'),
       api.get<BulkImportJobRow[]>('/bulk-imports'),
       api.get<SatusehatLogRow[]>('/integrations/satusehat'),
       api.get<SatusehatConfigState>('/integrations/satusehat/config'),
+      api.get<MediaStorageConfigState>('/integrations/media-storage/config'),
     ]);
     setStores(rows);
     setImportJobs(jobs);
     setShLogs(logs);
     setShConfig(cfg);
+    setStorageCfg(mCfg);
   };
 
   useEffect(() => {
@@ -141,20 +159,27 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
         <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Kelola portal booking online publik, koneksi Sweetpew, kredensial SATUSEHAT FHIR OAuth2, dan impor massal.</p>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-emerald-50/70 px-5 py-4" style={{ borderColor: 'var(--border-default)' }}>
-        <div>
-          <div className="text-sm font-bold text-emerald-950">Portal Booking Online Publik (Tanpa Login)</div>
-          <div className="text-xs text-emerald-800">Bagikan URL ini ke pasien agar booking masuk otomatis ke tab <strong>Antrean Pasien -&gt; Online</strong>: <code className="rounded bg-white px-2 py-0.5 font-mono">#/Booking/assya-clinic</code></div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-emerald-50/70 px-5 py-4" style={{ borderColor: 'var(--border-default)' }}>
+          <div>
+            <div className="text-sm font-bold text-emerald-950">Portal Booking Online Publik</div>
+            <div className="text-xs text-emerald-800">Masuk otomatis ke tab <strong>Antrean Pasien -&gt; Online</strong>: <code className="rounded bg-white px-2 py-0.5 font-mono">#/Booking/assya-clinic</code></div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}/#/Booking/assya-clinic`); setShNotice('Tautan portal booking disalin.'); }} className="rounded-xl border border-emerald-700 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800">Salin</button>
+            <a href="#/Booking/assya-clinic" className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white">Buka</a>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}/#/Booking/assya-clinic`); setShNotice('Tautan portal booking disalin ke clipboard.'); }}
-            className="rounded-xl border border-emerald-700 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800"
-          >
-            Salin Tautan
-          </button>
-          <a href="#/Booking/assya-clinic" className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white">Buka Portal</a>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-teal-50/70 px-5 py-4" style={{ borderColor: 'var(--border-default)' }}>
+          <div>
+            <div className="text-sm font-bold text-teal-950">Portal Pemilik Hewan Mandiri (Buku Vaksin &amp; Rawat Inap)</div>
+            <div className="text-xs text-teal-800">Pemilik melihat vaksin, hasil lab, rawat inap &amp; kwitansi: <code className="rounded bg-white px-2 py-0.5 font-mono">#/Portal/assya-clinic</code></div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}/#/Portal/assya-clinic`); setShNotice('Tautan portal pemilik hewan disalin.'); }} className="rounded-xl border border-teal-700 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800">Salin</button>
+            <a href="#/Portal/assya-clinic" className="rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white">Buka Portal</a>
+          </div>
         </div>
       </div>
 
@@ -206,66 +231,49 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-2xl border bg-white p-5 space-y-4" style={{ borderColor: 'var(--border-default)' }}>
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 font-bold text-sm"><HeartPulse className="h-4 w-4 text-emerald-700" /> Sinkronisasi SATUSEHAT FHIR</div>
-            <StatusPill status={shConfig.isActive && shConfig.environment !== 'SIMULATION' ? 'ACTIVE' : 'PENDING'} customLabel={shConfig.environment} />
+            <div className="flex items-center gap-2 font-bold text-sm"><Cloud className="h-4 w-4 text-teal-700" /> Penyimpanan Media Cloud (S3 / Cloudflare R2)</div>
+            <StatusPill status={storageCfg.isActive && storageCfg.driver === 'S3_COMPATIBLE' ? 'ACTIVE' : 'PENDING'} customLabel={storageCfg.isActive && storageCfg.driver === 'S3_COMPATIBLE' ? 'S3 / R2 AKTIF' : 'DISK LOKAL'} />
           </div>
-          {shNotice && <div className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">{shNotice}</div>}
-          <form onSubmit={handleSaveSatusehatConfig} className="space-y-2 rounded-xl border bg-slate-50/70 p-3 text-xs" style={{ borderColor: 'var(--border-default)' }}>
-            <div className="font-bold text-slate-700">Konfigurasi OAuth2 SATUSEHAT Kemenkes</div>
+          <p className="text-xs text-slate-500">Alihkan penyimpanan foto pasien, logo, struk &amp; lampiran hasil lab/rontgen ke <strong>Cloudflare R2 / AWS S3</strong> agar kuota disk shared hosting tetap hemat.</p>
+          {storageNotice && <div className="rounded-xl bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800">{storageNotice}</div>}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!liveConnected) return;
+              await api.put('/integrations/media-storage/config', {
+                ...storageCfg,
+                endpointUrl: storageCfg.endpointUrl || null,
+                publicBaseUrl: storageCfg.publicBaseUrl || null,
+                accessKey: s3AccessKey || null,
+                secretKey: s3SecretKey || null,
+              });
+              setS3AccessKey('');
+              setS3SecretKey('');
+              setStorageNotice('Konfigurasi penyimpanan media tersimpan.');
+              await loadAll();
+            }}
+            className="space-y-2.5 text-xs"
+          >
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <select value={shConfig.environment} onChange={(e) => setShConfig({ ...shConfig, environment: e.target.value as SatusehatConfigState['environment'] })} className="rounded-lg border bg-white px-2.5 py-1.5">
-                <option value="SIMULATION">SIMULATION (Sandbox Lokal)</option>
-                <option value="STAGING">STAGING (api-satusehat-stg)</option>
-                <option value="PRODUCTION">PRODUCTION (api-satusehat)</option>
+              <select value={storageCfg.driver} onChange={(e) => setStorageCfg({ ...storageCfg, driver: e.target.value as MediaStorageConfigState['driver'] })} className="rounded-xl border px-3 py-2">
+                <option value="PUBLIC_LOCAL">Disk Lokal Hosting (/storage/uploads)</option>
+                <option value="S3_COMPATIBLE">Cloudflare R2 / AWS S3 Compatible</option>
               </select>
-              <input placeholder="Organization ID" value={shConfig.organizationId} onChange={(e) => setShConfig({ ...shConfig, organizationId: e.target.value })} className="rounded-lg border bg-white px-2.5 py-1.5" />
-              <input placeholder="Client ID (isi untuk ubah)" value={shClientId} onChange={(e) => setShClientId(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5" />
-              <input type="password" placeholder="Client Secret (isi untuk ubah)" value={shClientSecret} onChange={(e) => setShClientSecret(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5" />
+              <input placeholder="Nama Bucket (mis. assya-clinic-media)" value={storageCfg.bucketName} onChange={(e) => setStorageCfg({ ...storageCfg, bucketName: e.target.value })} className="rounded-xl border px-3 py-2" />
+              <input placeholder="Endpoint S3/R2 (https://<id>.r2.cloudflarestorage.com)" value={storageCfg.endpointUrl} onChange={(e) => setStorageCfg({ ...storageCfg, endpointUrl: e.target.value })} className="rounded-xl border px-3 py-2 sm:col-span-2" />
+              <input placeholder="Public CDN URL (https://cdn.assyavetclinic.com)" value={storageCfg.publicBaseUrl} onChange={(e) => setStorageCfg({ ...storageCfg, publicBaseUrl: e.target.value })} className="rounded-xl border px-3 py-2" />
+              <input placeholder="Region (auto / ap-southeast-1)" value={storageCfg.region} onChange={(e) => setStorageCfg({ ...storageCfg, region: e.target.value })} className="rounded-xl border px-3 py-2" />
+              <input placeholder="Access Key ID (isi untuk ubah)" value={s3AccessKey} onChange={(e) => setS3AccessKey(e.target.value)} className="rounded-xl border px-3 py-2" />
+              <input type="password" placeholder="Secret Access Key (isi untuk ubah)" value={s3SecretKey} onChange={(e) => setS3SecretKey(e.target.value)} className="rounded-xl border px-3 py-2" />
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-1.5 font-semibold text-slate-700">
-                <input type="checkbox" checked={shConfig.isActive} onChange={(e) => setShConfig({ ...shConfig, isActive: e.target.checked })} />
-                Aktifkan Live OAuth2 + FHIR ({shConfig.hasCredentials ? 'Kredensial tersimpan' : 'Belum ada kredensial'})
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <label className="flex items-center gap-2 font-semibold text-slate-700">
+                <input type="checkbox" checked={storageCfg.isActive} onChange={(e) => setStorageCfg({ ...storageCfg, isActive: e.target.checked })} />
+                Aktifkan Upload S3 / Cloudflare R2 ({storageCfg.hasCredentials ? 'Key tersimpan' : 'Belum ada key'})
               </label>
-              <button type="submit" className="rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-white">Simpan Konfigurasi</button>
+              <button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 font-semibold text-white">Simpan Storage</button>
             </div>
           </form>
-          <form onSubmit={handleSatusehatSync} className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
-            <select value={shSubAccountId || allSubAccounts[0]?.id} onChange={(e) => setShSubAccountId(e.target.value)} className="rounded-xl border px-3 py-2 sm:col-span-2">
-              {allSubAccounts.map((sa) => (
-                <option key={sa.id} value={sa.id}>{sa.label} {sa.ihs ? `[${sa.ihs}]` : '(Belum Sync)'}</option>
-              ))}
-            </select>
-            <select value={shResourceType} onChange={(e) => setShResourceType(e.target.value as 'PATIENT' | 'PRACTITIONER' | 'ENCOUNTER' | 'CONDITION')} className="rounded-xl border px-3 py-2">
-              <option value="PATIENT">PATIENT</option>
-              <option value="ENCOUNTER">ENCOUNTER</option>
-              <option value="CONDITION">CONDITION</option>
-              <option value="PRACTITIONER">PRACTITIONER</option>
-            </select>
-            <button type="submit" className="sm:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 py-2 font-semibold text-white">
-              <RefreshCw className="h-3.5 w-3.5" /> Kirim &amp; Tetapkan IHS ID
-            </button>
-          </form>
-          <div className="max-h-48 overflow-y-auto rounded-xl border" style={{ borderColor: 'var(--border-default)' }}>
-            <table className="w-full text-left text-xs">
-              <thead className="border-b uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
-                <tr><th className="px-3 py-2">Resource</th><th className="px-3 py-2">IHS ID</th><th className="px-3 py-2">Status</th></tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--border-default)' }}>
-                {shLogs.map((l) => (
-                  <tr key={l.id}>
-                    <td className="px-3 py-2 font-semibold">{l.resource_type}</td>
-                    <td className="px-3 py-2 tabular-nums text-teal-700">{l.ihs_resource_id || '-'}</td>
-                    <td className="px-3 py-2">
-                      <StatusPill status={l.status === 'SYNCED' ? 'ACTIVE' : 'PENDING'} customLabel={l.status} />
-                      {l.error_detail && <div className="mt-0.5 text-[10px] text-slate-500">{l.error_detail}</div>}
-                    </td>
-                  </tr>
-                ))}
-                {shLogs.length === 0 && <tr><td colSpan={3} className="px-3 py-6 text-center text-slate-400">Belum ada riwayat sinkronisasi SATUSEHAT.</td></tr>}
-              </tbody>
-            </table>
-          </div>
         </div>
 
         <div className="rounded-2xl border bg-white p-5 space-y-4" style={{ borderColor: 'var(--border-default)' }}>
@@ -304,6 +312,46 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
             {importJobs.length === 0 && <div className="rounded-xl border border-dashed p-6 text-center text-xs text-slate-400">Belum ada histori impor CSV.</div>}
           </div>
         </div>
+      </div>
+
+      {/* OPSIONAL SATUSEHAT (DISEMBUNYIKAN DEFAULT UNTUK KLINIK HEWAN) */}
+      <div className="rounded-2xl border bg-white p-4" style={{ borderColor: 'var(--border-default)' }}>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+            <HeartPulse className="h-4 w-4 text-slate-500" />
+            Modul SATUSEHAT FHIR Kemenkes <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500">Opsional — Khusus Fasyankes Manusia (Nonaktif untuk Klinik Hewan)</span>
+          </div>
+          <button type="button" onClick={() => setShowSatusehat((v) => !v)} className="rounded-lg border px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+            {showSatusehat ? 'Sembunyikan' : 'Tampilkan Konfigurasi'}
+          </button>
+        </div>
+        {showSatusehat && (
+          <div className="mt-4 space-y-3 border-t pt-4 text-xs">
+            {shNotice && <div className="rounded-xl bg-emerald-50 px-3 py-2 font-semibold text-emerald-800">{shNotice}</div>}
+            <form onSubmit={handleSaveSatusehatConfig} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+              <select value={shConfig.environment} onChange={(e) => setShConfig({ ...shConfig, environment: e.target.value as SatusehatConfigState['environment'] })} className="rounded-lg border px-2.5 py-1.5">
+                <option value="SIMULATION">SIMULATION</option><option value="STAGING">STAGING</option><option value="PRODUCTION">PRODUCTION</option>
+              </select>
+              <input placeholder="Organization ID" value={shConfig.organizationId} onChange={(e) => setShConfig({ ...shConfig, organizationId: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
+              <input placeholder="Client ID" value={shClientId} onChange={(e) => setShClientId(e.target.value)} className="rounded-lg border px-2.5 py-1.5" />
+              <input type="password" placeholder="Client Secret" value={shClientSecret} onChange={(e) => setShClientSecret(e.target.value)} className="rounded-lg border px-2.5 py-1.5" />
+              <div className="sm:col-span-4 flex items-center justify-between">
+                <label className="flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={shConfig.isActive} onChange={(e) => setShConfig({ ...shConfig, isActive: e.target.checked })} /> Aktifkan Live OAuth2</label>
+                <button type="submit" className="rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-white">Simpan SATUSEHAT</button>
+              </div>
+            </form>
+            <form onSubmit={handleSatusehatSync} className="flex flex-wrap gap-2">
+              <select value={shSubAccountId || allSubAccounts[0]?.id} onChange={(e) => setShSubAccountId(e.target.value)} className="flex-1 rounded-lg border px-2.5 py-1.5">
+                {allSubAccounts.map((sa) => <option key={sa.id} value={sa.id}>{sa.label}</option>)}
+              </select>
+              <select value={shResourceType} onChange={(e) => setShResourceType(e.target.value as 'PATIENT' | 'PRACTITIONER' | 'ENCOUNTER' | 'CONDITION')} className="rounded-lg border px-2.5 py-1.5">
+                <option value="PATIENT">PATIENT</option><option value="ENCOUNTER">ENCOUNTER</option><option value="CONDITION">CONDITION</option><option value="PRACTITIONER">PRACTITIONER</option>
+              </select>
+              <button type="submit" className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 font-semibold text-white"><RefreshCw className="h-3.5 w-3.5" /> Sync</button>
+            </form>
+            {shLogs.length > 0 && <div className="text-[11px] text-slate-500">Log terakhir: {shLogs[0].resource_type} • {shLogs[0].ihs_resource_id || '-'} ({shLogs[0].status})</div>}
+          </div>
+        )}
       </div>
     </div>
   );

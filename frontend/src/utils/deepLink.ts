@@ -34,6 +34,8 @@ const PROD_TAB_TO_SEGMENT: Record<string, string> = {
   ledger: 'Ledger',
   suppliers: 'Supplier',
   rx: 'Rx',
+  opname: 'Opname',
+  transfers: 'Transfer',
   settings: 'Settings',
 };
 
@@ -55,6 +57,7 @@ export function parseHashRoute(hashStr = typeof window !== 'undefined' ? window.
 
   if (root === 'home' || root === 'dashboard') return { nav: 'dashboard' };
   if (root === 'booking' && parts[1]) return { nav: 'calendar', subSection: 'PUBLIC_BOOKING', entityId: parts[1] };
+  if (root === 'portal' && parts[1]) return { nav: 'customers', subSection: 'PUBLIC_OWNER_PORTAL', entityId: parts[1] };
   if (root === 'queue') return { nav: 'queue' };
   if (root === 'messagehub' || root === 'messages') return { nav: 'messages' };
   if (root === 'customer' || root === 'customers') return { nav: 'customers' };
@@ -76,6 +79,8 @@ export function parseHashRoute(hashStr = typeof window !== 'undefined' ? window.
       return { nav: 'calendar', subTab: 'patientQueue', subSection: 'BOOKING_OVERVIEW', entityId: parts[2], detailTab };
     }
     if (sub === 'waitlist') return { nav: 'calendar', subTab: 'waitlist' };
+    if (sub === 'wardboard') return { nav: 'calendar', subTab: 'wardBoard' };
+    if (sub === 'nursestation') return { nav: 'calendar', subTab: 'nurseStation' };
     if (sub === 'soap') return { nav: 'calendar', subTab: 'soap' };
     return { nav: 'calendar', subTab: 'schedule' };
   }

@@ -2273,4 +2273,760 @@ class AssyaErpWorkflowTest extends TestCase
         $list2 = $this->withHeaders($ownerHeaders)->getJson('/api/v1/notifications')->assertOk();
         $this->assertSame(0, $list2->json('data.unreadCount'));
     }
+
+    public function test_fase39_jalur2_jalur3_and_jalur5_end_to_end(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $headers = ['Authorization' => "Bearer {$ownerToken}"];
+
+        Http::fake([
+            'https://r2.assya.test/*' => Http::response('', 200),
+            'https://wa.assya.test/send' => Http::response(['id' => 'wa-reply-99'], 200),
+        ]);
+
+        $locPusatId = DB::table('locations')->where('status', 'ACTIVE')->value('id');
+        $svcId = DB::table('services')->where('status', 'ACTIVE')->value('id');
+
+        // Create second branch for inter-branch stock transfer
+        $locCabang2Id = $this->withHeaders($headers)->postJson('/api/v1/locations', [
+            'code' => 'CAB-SEL',
+            'name' => 'Assya Vet Cabang Selatan',
+            'locationType' => 'BRANCH',
+            'city' => 'Jakarta Selatan',
+        ])->assertStatus(201)->json('data.id');
+
+        // Create customer + pet
+        $custId = $this->withHeaders($headers)->postJson('/api/v1/customers', [
+            'customerType' => 'INDIVIDUAL',
+            'firstName' => 'Dewi',
+            'lastName' => 'Lestari',
+            'phone' => '081277788899',
+            'email' => 'dewi.portal@assya.id',
+        ])->assertStatus(201)->json('data.id');
+
+        $subId = $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/sub-accounts", [
+            'name' => 'Mochi',
+            'subjectKind' => 'PET',
+            'species' => 'Kucing',
+            'breed' => 'Scottish Fold',
+        ])->assertStatus(201)->json('data.id');
+
+        // --- JALUR 5A: Configure Cloudflare R2 / S3 Object Storage & Upload Lab Attachment ---
+        $this->withHeaders($headers)->putJson('/api/v1/integrations/media-storage/config', [
+            'driver' => 'S3_COMPATIBLE',
+            'endpointUrl' => 'https://r2.assya.test',
+            'region' => 'auto',
+            'bucketName' => 'assya-bucket',
+            'publicBaseUrl' => 'https://cdn.assya.test',
+            'pathPrefix' => 'vet-files',
+            'accessKey' => 'R2ACCESSKEY123',
+            'secretKey' => 'R2SECRETKEY456',
+            'isActive' => true,
+        ])->assertOk();
+
+        $labFile = UploadedFile::fake()->create('hematologi-mochi.pdf', 120, 'application/pdf');
+        $attRes = $this->withHeaders($headers)->post("/api/v1/patients/{$subId}/attachments", [
+            'category' => 'LAB_RESULT',
+            'title' => 'Hematologi Lengkap Mochi',
+            'resultSummary' => 'Leukosit normal, trombosit stabil.',
+            'isVisibleInPortal' => true,
+            'file' => $labFile,
+        ])->assertStatus(201);
+        $this->assertSame('S3_COMPATIBLE', $attRes->json('data.storageDriver'));
+        $this->assertStringStartsWith('https://cdn.assya.test/vet-files/medical-attachments/', (string) $attRes->json('data.fileUrl'));
+
+        // --- JALUR 2: Vaccination Health Book, Inpatient Observation Sheet & Digital Canvas Signature ---
+        $vacRes = $this->withHeaders($headers)->postJson("/api/v1/patients/{$subId}/vaccinations", [
+            'recordKind' => 'VACCINE',
+            'vaccineName' => 'Felocel 4 (FVRCP)',
+            'batchNumber' => 'LOT-FVR-2026',
+            'doseText' => '1 ml SC',
+            'weightKg' => 3.8,
+            'temperatureC' => 38.4,
+            'administeredDate' => now()->toDateString(),
+            'nextDueDate' => now()->addDays(2)->toDateString(),
+            'reminderChannel' => 'WHATSAPP',
+            'notes' => 'Kondisi sehat, nafsu makan baik.',
+        ])->assertStatus(201);
+        $this->assertStringStartsWith('VCERT-', (string) $vacRes->json('data.certificateNo'));
+        $this->assertNotEmpty($vacRes->json('data.reminderId'));
+
+        $inpatientApptId = $this->withHeaders($headers)->postJson('/api/v1/appointments', [
+            'locationId' => $locPusatId,
+            'customerId' => $custId,
+            'subAccountId' => $subId,
+            'serviceId' => $svcId,
+            'startAt' => now()->toIso8601String(),
+            'endAt' => now()->addHour()->toIso8601String(),
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$inpatientApptId}/transition", [
+            'action' => 'ADMIT_INPATIENT',
+            'inpatientDiagnosis' => 'Gastroenteritis Akut + Dehidrasi Ringan',
+            'inpatientTreatment' => 'Terapi cairan RL & antiemetik',
+        ])->assertOk();
+
+        $obsId = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$inpatientApptId}/inpatient-logs", [
+            'category' => 'FLUID_THERAPY',
+            'instruction' => 'Infus Ringer Laktat 12 ml/jam',
+            'temperatureC' => 38.6,
+            'weightKg' => 3.85,
+            'appetiteStatus' => 'NORMAL',
+            'taskStatus' => 'PENDING',
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->patchJson("/api/v1/appointments/{$inpatientApptId}/inpatient-logs/{$obsId}", [
+            'taskStatus' => 'DONE',
+            'eliminationNotes' => 'Urin jernih, feses padat',
+        ])->assertOk();
+
+        $obsSheet = $this->withHeaders($headers)->getJson("/api/v1/appointments/{$inpatientApptId}/inpatient-logs")->assertOk();
+        $this->assertSame(1, $obsSheet->json('data.summary.doneTasks'));
+        $this->assertCount(1, $obsSheet->json('data.vitalsTrend'));
+
+        // Digital Canvas Signature on Consent Letter
+        $letterId = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$inpatientApptId}/letters", [
+            'letterType' => 'CONSENT',
+            'title' => 'Persetujuan Rawat Inap Intensif',
+            'body' => 'Saya menyetujui tindakan terapi cairan dan observasi rawat inap untuk Mochi.',
+        ])->assertStatus(201)->json('data.id');
+
+        $samplePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+        $this->withHeaders($headers)->postJson("/api/v1/appointments/{$inpatientApptId}/letters/{$letterId}/sign", [
+            'signedByName' => 'Dewi Lestari',
+            'signatureDataUrl' => $samplePng,
+        ])->assertOk();
+
+        $ov = $this->withHeaders($headers)->getJson("/api/v1/appointments/{$inpatientApptId}/overview")->assertOk();
+        $this->assertSame($samplePng, $ov->json('data.letters.0.signature_data_url'));
+        $this->assertCount(1, $ov->json('data.inpatientLogs'));
+
+        // --- JALUR 3A: Pet Owner Self-Service Portal (PIN + Magic Token + Health Book + Inpatient Status) ---
+        $portalAccess = $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/portal-access")->assertOk();
+        $pin = $portalAccess->json('data.pin');
+        $this->assertNotEmpty($pin);
+
+        $portalAuth = $this->postJson('/api/v1/public/owner-portal/assya-clinic/auth', [
+            'contact' => '081277788899',
+            'secret' => $pin,
+        ])->assertOk();
+        $portalJwt = $portalAuth->json('data.portalToken');
+
+        $portalDash = $this->withHeader('Authorization', "Bearer {$portalJwt}")
+            ->getJson('/api/v1/public/owner-portal/assya-clinic/dashboard')
+            ->assertOk();
+        $this->assertSame('Dewi Lestari', $portalDash->json('data.owner.fullName'));
+        $this->assertSame('Felocel 4 (FVRCP)', $portalDash->json('data.pets.0.vaccinations.0.vaccineName'));
+        $this->assertSame('Hematologi Lengkap Mochi', $portalDash->json('data.pets.0.attachments.0.title'));
+        $this->assertNotNull($portalDash->json('data.pets.0.activeInpatient'));
+
+        // --- JALUR 3B: 2-Way WhatsApp Inbound Webhook + "YA" Auto-Confirmation + Thread Reply ---
+        $this->withHeaders($headers)->putJson('/api/v1/messaging-channels', [
+            'channel' => 'WHATSAPP',
+            'providerName' => 'Fonnte 2-Way',
+            'apiKeyOrConfig' => json_encode(['webhookUrl' => 'https://wa.assya.test/send', 'apiKey' => 'wa-tok']),
+            'webhookSecret' => 'wh-secret-2026',
+            'isActive' => true,
+        ])->assertOk();
+
+        $onlineApptId = $this->postJson('/api/v1/public/online-booking/assya-clinic', [
+            'locationId' => $locPusatId,
+            'serviceId' => $svcId,
+            'startAt' => now()->addDay()->setTime(15, 0)->toIso8601String(),
+            'firstName' => 'Dewi',
+            'lastName' => 'Lestari',
+            'phone' => '081277788899',
+            'petName' => 'Mochi',
+            'species' => 'Kucing',
+        ])->assertStatus(201)->json('data.appointmentId');
+
+        // Rejects invalid webhook secret
+        $this->postJson('/api/v1/public/webhooks/whatsapp/assya-clinic', [
+            'sender' => '6281277788899',
+            'message' => 'YA',
+        ])->assertStatus(401);
+
+        // Accepts valid webhook secret, logs INBOX message & auto-confirms ONLINE booking -> SCHEDULED
+        $whRes = $this->withHeader('X-Webhook-Secret', 'wh-secret-2026')
+            ->postJson('/api/v1/public/webhooks/whatsapp/assya-clinic', [
+                'sender' => '6281277788899',
+                'message' => 'YA',
+                'id' => 'wa-in-001',
+            ])->assertStatus(201);
+        $this->assertSame('APPOINTMENT_CONFIRMED', $whRes->json('data.autoAction'));
+        $this->assertSame($onlineApptId, $whRes->json('data.appointmentId'));
+
+        $confirmedRow = DB::table('appointments')->where('id', $onlineApptId)->first();
+        $this->assertTrue((bool) $confirmedRow->is_confirmed);
+        $this->assertSame('SCHEDULED', $confirmedRow->queue_stage);
+
+        $inThreadId = $whRes->json('data.threadId');
+        $replyRes = $this->withHeaders($headers)->postJson("/api/v1/messages/threads/{$inThreadId}/reply", [
+            'channel' => 'WHATSAPP',
+            'bodyText' => 'Terima kasih Ibu Dewi, jadwal Mochi besok pukul 15:00 sudah terkonfirmasi.',
+        ])->assertStatus(201);
+        $this->assertSame('SENT', $replyRes->json('data.deliveryStatus'));
+
+        // --- JALUR 5B: Scheduled Stock Opname & Multi-Stage Inter-Branch Stock Transfer ---
+        $prodId = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'sku' => 'OPN-VAC-' . strtoupper(Str::random(4)),
+            'name' => 'Vaksin Rabies Vet 1 Dosis',
+            'productType' => 'STANDARD',
+            'unitName' => 'Vial',
+            'sellPrice' => 150000,
+            'costPrice' => 80000,
+            'trackInventory' => true,
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/products/{$prodId}/adjust-stock", [
+            'mode' => 'ADJUST',
+            'locationId' => $locPusatId,
+            'qtyDelta' => 20,
+            'batchNumber' => 'RAB-LOT-01',
+        ])->assertOk();
+
+        $opnameId = $this->withHeaders($headers)->postJson('/api/v1/stock-opnames', [
+            'locationId' => $locPusatId,
+            'title' => 'Opname Vaksin Desember',
+            'scheduledDate' => now()->toDateString(),
+            'productIds' => [$prodId],
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->putJson("/api/v1/stock-opnames/{$opnameId}/counts", [
+            'items' => [
+                ['productId' => $prodId, 'countedQty' => 18, 'reasonNotes' => '2 vial pecah saat handling'],
+            ],
+        ])->assertOk();
+
+        $finRes = $this->withHeaders($headers)->postJson("/api/v1/stock-opnames/{$opnameId}/finalize")->assertOk();
+        $this->assertSame('COMPLETED', $finRes->json('data.status'));
+        $this->assertSame(1, $finRes->json('data.adjustedItems'));
+
+        $pusatQtyAfterOpname = (float) DB::table('product_location_stocks')
+            ->where('location_id', $locPusatId)
+            ->where('product_id', $prodId)
+            ->value('qty_on_hand');
+        $this->assertEqualsWithDelta(18.0, $pusatQtyAfterOpname, 0.001);
+
+        // Multi-stage transfer: REQUESTED -> SHIP (IN_TRANSIT) -> RECEIVE (RECEIVED)
+        $trfId = $this->withHeaders($headers)->postJson('/api/v1/stock-transfers', [
+            'sourceLocationId' => $locPusatId,
+            'targetLocationId' => $locCabang2Id,
+            'notes' => 'Stok awal cabang selatan',
+            'items' => [
+                ['productId' => $prodId, 'requestedQty' => 5, 'batchNumber' => 'RAB-LOT-01'],
+            ],
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/stock-transfers/{$trfId}/transition", ['action' => 'SHIP'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'IN_TRANSIT');
+
+        $pusatInTransitQty = (float) DB::table('product_location_stocks')
+            ->where('location_id', $locPusatId)
+            ->where('product_id', $prodId)
+            ->value('qty_on_hand');
+        $this->assertEqualsWithDelta(13.0, $pusatInTransitQty, 0.001);
+
+        $this->withHeaders($headers)->postJson("/api/v1/stock-transfers/{$trfId}/transition", ['action' => 'RECEIVE'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'RECEIVED');
+
+        $cabang2FinalQty = (float) DB::table('product_location_stocks')
+            ->where('location_id', $locCabang2Id)
+            ->where('product_id', $prodId)
+            ->value('qty_on_hand');
+        $this->assertEqualsWithDelta(5.0, $cabang2FinalQty, 0.001);
+    }
+
+    public function test_fase40_inpatient_ward_board_sterilization_transfer_and_autobilling(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $headers = ['Authorization' => "Bearer {$ownerToken}"];
+
+        $locId = DB::table('locations')->where('status', 'ACTIVE')->value('id');
+        $svcId = DB::table('services')->where('status', 'ACTIVE')->value('id');
+
+        // 1. Create General Cage (Rp 100.000/day) & Isolation/ICU Cage (Rp 250.000/day)
+        $genCageId = $this->withHeaders($headers)->postJson('/api/v1/facilities', [
+            'locationId' => $locId,
+            'name' => 'KDG-GEN-01',
+            'facilityType' => 'INPATIENT_CAGE',
+            'wardZone' => 'GENERAL',
+            'dailyRate' => 100000,
+            'capacity' => 1,
+            'unitLabel' => 'Kandang',
+        ])->assertStatus(201)->json('data.id');
+
+        $icuCageId = $this->withHeaders($headers)->postJson('/api/v1/facilities', [
+            'locationId' => $locId,
+            'name' => 'KDG-ISO-PARVO-01',
+            'facilityType' => 'INPATIENT_CAGE',
+            'wardZone' => 'ISOLATION',
+            'dailyRate' => 250000,
+            'capacity' => 1,
+            'unitLabel' => 'Isolasi',
+        ])->assertStatus(201)->json('data.id');
+
+        // Create patient + medication product with 10 vials in stock
+        $custId = $this->withHeaders($headers)->postJson('/api/v1/customers', [
+            'customerType' => 'INDIVIDUAL',
+            'firstName' => 'Hendra',
+            'lastName' => 'Kusuma',
+            'phone' => '081266655544',
+        ])->assertStatus(201)->json('data.id');
+
+        $pet1Id = $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/sub-accounts", [
+            'name' => 'Bruno',
+            'subjectKind' => 'PET',
+            'species' => 'Anjing',
+        ])->assertStatus(201)->json('data.id');
+
+        $pet2Id = $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/sub-accounts", [
+            'name' => 'Lola',
+            'subjectKind' => 'PET',
+            'species' => 'Kucing',
+        ])->assertStatus(201)->json('data.id');
+
+        $medProdId = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'sku' => 'INJ-CEF-' . strtoupper(Str::random(4)),
+            'name' => 'Injeksi Cefotaxime Vet 500mg',
+            'productType' => 'STANDARD',
+            'unitName' => 'Vial',
+            'sellPrice' => 75000,
+            'costPrice' => 35000,
+            'trackInventory' => true,
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/products/{$medProdId}/adjust-stock", [
+            'mode' => 'ADJUST',
+            'locationId' => $locId,
+            'qtyDelta' => 10,
+            'batchNumber' => 'CEF-BATCH-01',
+        ])->assertOk();
+
+        // 2. Admit Bruno into General Cage with Cost Ceiling Rp 300.000
+        $appt1Id = $this->withHeaders($headers)->postJson('/api/v1/appointments', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $pet1Id,
+            'serviceId' => $svcId,
+            'startAt' => now()->toIso8601String(),
+            'endAt' => now()->addHour()->toIso8601String(),
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$appt1Id}/transition", [
+            'action' => 'ADMIT_INPATIENT',
+            'facilityId' => $genCageId,
+            'inpatientDiagnosis' => 'Suspek Parvovirus',
+            'inpatientAlertFlags' => 'INFECTIOUS,CRITICAL',
+            'estimatedCostCeiling' => 300000,
+        ])->assertOk();
+
+        // Day 1 General Cage charge (100.000) was accrued automatically
+        $day1Charge = (float) DB::table('appointment_cart_items')
+            ->where('appointment_id', $appt1Id)
+            ->where('source_ref_type', 'DAILY_CAGE_RATE')
+            ->value('unit_price');
+        $this->assertEqualsWithDelta(100000.0, $day1Charge, 0.01);
+
+        // 3. Transfer Bruno to Isolation Cage (Rp 250.000/day) & mark old General Cage STERILIZATION
+        $trfRes = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$appt1Id}/transfer-cage", [
+            'toFacilityId' => $icuCageId,
+            'reason' => 'Positif Parvo — pindah ruang isolasi',
+            'markPreviousSterilization' => true,
+        ])->assertOk();
+        $this->assertSame('KDG-ISO-PARVO-01', $trfRes->json('data.toFacilityName'));
+
+        // Old cage is now STERILIZATION -> blocks admitting Lola until sterilized!
+        $appt2Id = $this->withHeaders($headers)->postJson('/api/v1/appointments', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $pet2Id,
+            'serviceId' => $svcId,
+            'startAt' => now()->toIso8601String(),
+            'endAt' => now()->addHour()->toIso8601String(),
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$appt2Id}/transition", [
+            'action' => 'ADMIT_INPATIENT',
+            'facilityId' => $genCageId,
+        ])->assertStatus(409);
+
+        // Sterilize General Cage -> returns to AVAILABLE
+        $this->withHeaders($headers)->postJson("/api/v1/inpatient/cages/{$genCageId}/sterilize")
+            ->assertOk()
+            ->assertJsonPath('data.cageStatus', 'AVAILABLE');
+
+        // Today's cage rate for Bruno upgraded to 250.000; backdate admission 1 day to test multi-day accrual + idempotency
+        DB::table('appointments')->where('id', $appt1Id)->update([
+            'inpatient_admitted_at' => now()->subDay(),
+        ]);
+        $acc1 = $this->withHeaders($headers)->postJson('/api/v1/inpatient/accrue-daily-charges')->assertOk();
+        $this->assertSame(1, $acc1->json('data.daysAdded'));
+        $acc2 = $this->withHeaders($headers)->postJson('/api/v1/inpatient/accrue-daily-charges')->assertOk();
+        $this->assertSame(0, $acc2->json('data.daysAdded'));
+
+        // 4. Treatment Sheet Medication linked to Product -> PENDING does not cut stock, DONE auto-bills & cuts FEFO stock!
+        $obsId = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$appt1Id}/inpatient-logs", [
+            'category' => 'MEDICATION',
+            'instruction' => 'Injeksi Cefotaxime IV 2 Vial',
+            'billableKind' => 'PRODUCT',
+            'productId' => $medProdId,
+            'billableQty' => 2,
+            'autoBillOnDone' => true,
+            'taskStatus' => 'PENDING',
+        ])->assertStatus(201)->json('data.id');
+
+        $stockWhilePending = (float) DB::table('product_location_stocks')
+            ->where('location_id', $locId)
+            ->where('product_id', $medProdId)
+            ->value('qty_on_hand');
+        $this->assertEqualsWithDelta(10.0, $stockWhilePending, 0.001);
+
+        $doneRes = $this->withHeaders($headers)->patchJson("/api/v1/appointments/{$appt1Id}/inpatient-logs/{$obsId}", [
+            'taskStatus' => 'DONE',
+        ])->assertOk();
+        $this->assertNotEmpty($doneRes->json('data.billedCartItemId'));
+
+        $stockAfterDone = (float) DB::table('product_location_stocks')
+            ->where('location_id', $locId)
+            ->where('product_id', $medProdId)
+            ->value('qty_on_hand');
+        $this->assertEqualsWithDelta(8.0, $stockAfterDone, 0.001);
+
+        // 5. Ward Board reflects Isolation Occupancy + OVER_CEILING financial alert
+        $board = $this->withHeaders($headers)->getJson('/api/v1/inpatient/ward-board')->assertOk();
+        $this->assertSame(1, $board->json('data.kpis.isolationOccupied'));
+        $this->assertGreaterThanOrEqual(1, $board->json('data.kpis.billingAlertsCount'));
+
+        $ov = $this->withHeaders($headers)->getJson("/api/v1/appointments/{$appt1Id}/overview")->assertOk();
+        $this->assertSame('OVER_CEILING', $ov->json('data.depositAlert.alertLevel'));
+        $this->assertCount(2, $ov->json('data.cageTransfers'));
+
+        // 6. Discharge patient -> Isolation Cage becomes STERILIZATION, and POS Invoice does NOT double-deduct stock!
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$appt1Id}/transition", [
+            'action' => 'DISCHARGE_INPATIENT',
+            'sendToPayment' => true,
+        ])->assertOk();
+
+        $this->assertSame('STERILIZATION', DB::table('facilities')->where('id', $icuCageId)->value('cage_status'));
+
+        $invRes = $this->withHeaders($headers)->postJson('/api/v1/sales-invoices', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $pet1Id,
+            'appointmentId' => $appt1Id,
+        ])->assertStatus(201);
+
+        // Total includes 2 days x 250.000 (500.000) + 2 vials x 75.000 (150.000) + base service (>= 650.000)
+        $this->assertGreaterThanOrEqual(650000, (float) $invRes->json('data.totalAmount'));
+
+        // Stock remains 8.0 (NOT double-deducted to 6.0!)
+        $stockAfterPosInvoice = (float) DB::table('product_location_stocks')
+            ->where('location_id', $locId)
+            ->where('product_id', $medProdId)
+            ->value('qty_on_hand');
+        $this->assertEqualsWithDelta(8.0, $stockAfterPosInvoice, 0.001);
+    }
+
+    public function test_fase41_mar_nurse_station_sbar_daily_wa_and_discharge_package(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $headers = ['Authorization' => "Bearer {$ownerToken}"];
+
+        $tenantId = DB::table('tenants')->value('id');
+        $locId = DB::table('locations')->where('status', 'ACTIVE')->value('id');
+        $svcId = DB::table('services')->where('status', 'ACTIVE')->value('id');
+
+        Http::fake(['https://wa.fake.test/*' => Http::response(['id' => 'wa-msg-41'], 200)]);
+        DB::table('messaging_channel_configs')->updateOrInsert(
+            ['tenant_id' => $tenantId, 'channel' => 'WHATSAPP'],
+            [
+                'id' => (string) Str::uuid(),
+                'provider_name' => 'CUSTOM_WEBHOOK',
+                'is_active' => true,
+                'config_encrypted' => encrypt('https://wa.fake.test/send'),
+                'updated_at' => now(),
+            ]
+        );
+
+        $cageId = $this->withHeaders($headers)->postJson('/api/v1/facilities', [
+            'locationId' => $locId,
+            'name' => 'KDG-MAR-01',
+            'facilityType' => 'INPATIENT_CAGE',
+            'wardZone' => 'ICU',
+            'dailyRate' => 150000,
+            'capacity' => 1,
+            'unitLabel' => 'Kandang ICU',
+        ])->assertStatus(201)->json('data.id');
+
+        $custRes = $this->withHeaders($headers)->postJson('/api/v1/customers', [
+            'customerType' => 'INDIVIDUAL',
+            'firstName' => 'Sari',
+            'lastName' => 'Wulandari',
+            'phone' => '081299988877',
+        ])->assertStatus(201);
+        $custId = $custRes->json('data.id');
+        $recordNumber = DB::table('customers')->where('id', $custId)->value('record_number');
+
+        $petId = $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/sub-accounts", [
+            'name' => 'Milo',
+            'subjectKind' => 'PET',
+            'species' => 'Kucing',
+        ])->assertStatus(201)->json('data.id');
+
+        $medProdId = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'sku' => 'MAR-AMX-' . strtoupper(Str::random(4)),
+            'name' => 'Amoxicillin Inj 50mg/ml',
+            'productType' => 'STANDARD',
+            'unitName' => 'Botol',
+            'sellPrice' => 60000,
+            'costPrice' => 30000,
+            'trackInventory' => true,
+        ])->assertStatus(201)->json('data.id');
+
+        $takeHomeProdId = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'sku' => 'TH-VIT-' . strtoupper(Str::random(4)),
+            'name' => 'Vitamin Pemulihan Oral',
+            'productType' => 'STANDARD',
+            'unitName' => 'Botol',
+            'sellPrice' => 85000,
+            'costPrice' => 45000,
+            'trackInventory' => true,
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/products/{$medProdId}/adjust-stock", [
+            'mode' => 'ADJUST',
+            'locationId' => $locId,
+            'qtyDelta' => 10,
+            'batchNumber' => 'AMX-B1',
+        ])->assertOk();
+
+        $this->withHeaders($headers)->postJson("/api/v1/products/{$takeHomeProdId}/adjust-stock", [
+            'mode' => 'ADJUST',
+            'locationId' => $locId,
+            'qtyDelta' => 5,
+            'batchNumber' => 'VIT-B1',
+        ])->assertOk();
+
+        $apptId = $this->withHeaders($headers)->postJson('/api/v1/appointments', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $petId,
+            'serviceId' => $svcId,
+            'startAt' => now()->toIso8601String(),
+            'endAt' => now()->addHour()->toIso8601String(),
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptId}/transition", [
+            'action' => 'ADMIT_INPATIENT',
+            'facilityId' => $cageId,
+            'inpatientDiagnosis' => 'Demam & Dehidrasi Ringan',
+        ])->assertOk();
+
+        // 1. Standing Order (Poin 3): 3 doses q8h starting 2 hours ago -> creates 3 MAR slots (1st is OVERDUE)
+        $soRes = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/standing-orders", [
+            'category' => 'MEDICATION',
+            'instruction' => 'Amoxicillin Inj 50mg/ml',
+            'dosageNotes' => '1.0 ml IV q8h',
+            'intervalHours' => 8,
+            'totalDoses' => 3,
+            'startAt' => now()->subHours(2)->toIso8601String(),
+            'billableKind' => 'PRODUCT',
+            'productId' => $medProdId,
+            'billableQty' => 1,
+        ])->assertStatus(201);
+
+        $orderId = $soRes->json('data.id');
+        $this->assertSame(3, $soRes->json('data.generatedSlots'));
+
+        // 2. Nurse Station (Poin 3): shows OVERDUE task & allows 1-click DONE with auto-billing + FEFO stock deduction
+        $nsRes = $this->withHeaders($headers)->getJson('/api/v1/inpatient/nurse-station?status=ACTIONABLE')
+            ->assertOk();
+        $this->assertGreaterThanOrEqual(1, (int) $nsRes->json('data.kpis.overdueCount'));
+
+        $overdueTask = collect($nsRes->json('data.tasks'))
+            ->first(fn ($t) => $t['standingOrderId'] === $orderId && $t['urgency'] === 'OVERDUE');
+        $this->assertNotNull($overdueTask);
+
+        $this->withHeaders($headers)->patchJson("/api/v1/appointments/{$apptId}/inpatient-logs/{$overdueTask['id']}", [
+            'taskStatus' => 'DONE',
+            'temperatureC' => 38.2,
+        ])->assertOk();
+
+        $stockAfterMar = (float) DB::table('product_location_stocks')
+            ->where('location_id', $locId)
+            ->where('product_id', $medProdId)
+            ->value('qty_on_hand');
+        $this->assertEqualsWithDelta(9.0, $stockAfterMar, 0.001);
+
+        // Stop remaining standing order doses -> removes remaining 2 PENDING slots
+        $stopRes = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/standing-orders/{$orderId}/stop")
+            ->assertOk();
+        $this->assertSame(2, $stopRes->json('data.removedPendingSlots'));
+
+        // 3. Shift Handover SBAR + Ack (Poin 5)
+        $shId = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/shift-handovers", [
+            'shiftName' => 'PAGI',
+            'situation' => 'Milo sudah mau makan basah sedikit',
+            'background' => 'Masuk ICU dengan demam 39.6C',
+            'assessment' => 'Suhu turun ke 38.2C pasca cairan & antibiotik',
+            'recommendation' => 'Pantau urin output pada shift siang',
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/shift-handovers/{$shId}/ack")
+            ->assertOk()
+            ->assertJsonPath('data.acknowledged', true);
+
+        // 4. Daily Progress Report + 1-Click WA Dispatch + Pet Owner Portal visibility (Poin 5)
+        $drRes = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/daily-reports", [
+            'reportPeriod' => 'SORE',
+            'moodStatus' => 'AKTIF',
+            'appetiteStatus' => 'NORMAL',
+            'temperatureC' => 38.2,
+            'weightKg' => 3.6,
+            'summaryText' => 'Kondisi Milo jauh lebih ceria dan sudah makan lahap.',
+            'sendWhatsApp' => true,
+            'includeRunningBill' => true,
+        ])->assertStatus(201);
+        $this->assertTrue((bool) $drRes->json('data.sentViaWhatsapp'));
+
+        // Owner logs in to Pet Owner Portal and inspects activeInpatient.dailyReports
+        $portalAuth = $this->postJson('/api/v1/public/owner-portal/assya-clinic/auth', [
+            'contact' => '081299988877',
+            'secret' => $recordNumber,
+        ])->assertOk();
+        $portalJwt = $portalAuth->json('data.portalToken');
+
+        $portalDash1 = $this->withHeaders(['Authorization' => "Bearer {$portalJwt}"])
+            ->getJson('/api/v1/public/owner-portal/assya-clinic/dashboard')
+            ->assertOk();
+        $miloPet1 = collect($portalDash1->json('data.pets'))->firstWhere('id', $petId);
+        $this->assertNotEmpty($miloPet1['activeInpatient']['dailyReports']);
+        $this->assertSame('AKTIF', $miloPet1['activeInpatient']['dailyReports'][0]['moodStatus']);
+
+        // 5. Discharge Package (Poin 6): Resume + Take-Home Meds + Follow-up Reminder + Cage STERILIZATION + Queue transition
+        $followUpDate = now()->addDays(5)->toDateString();
+        $disRes = $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/discharge-package", [
+            'dischargeCondition' => 'IMPROVED',
+            'finalDiagnosis' => 'Demam Infeksius Teratasi',
+            'hospitalCourse' => 'Rawat inap 1 hari di ICU, respons terapi baik.',
+            'homeCareInstructions' => 'Minumkan vitamin 1x sehari dan istirahat cukup.',
+            'dietRestrictions' => 'Berikan pakan basah lembut selama 3 hari.',
+            'followUpDate' => $followUpDate,
+            'reminderChannel' => 'WHATSAPP',
+            'sendToPayment' => true,
+            'takeHomeMeds' => [
+                [
+                    'productId' => $takeHomeProdId,
+                    'quantity' => 1,
+                    'dosageInstruction' => '1x1 ml pagi setelah makan',
+                ],
+            ],
+        ])->assertStatus(201);
+
+        $this->assertNotEmpty($disRes->json('data.summary.summaryNumber'));
+        $this->assertSame('DISPENSE', $disRes->json('data.nextQueueStage'));
+        $this->assertSame('STERILIZATION', DB::table('facilities')->where('id', $cageId)->value('cage_status'));
+
+        // Follow-up reminder created & Take-Home Prescription created
+        $this->assertSame(1, DB::table('customer_reminders')->where('customer_id', $custId)->count());
+        $this->assertSame(1, DB::table('prescription_records')->where('appointment_id', $apptId)->count());
+
+        // Owner Portal shows Discharge Summary after discharge
+        $portalDash2 = $this->withHeaders(['Authorization' => "Bearer {$portalJwt}"])
+            ->getJson('/api/v1/public/owner-portal/assya-clinic/dashboard')
+            ->assertOk();
+        $miloPet2 = collect($portalDash2->json('data.pets'))->firstWhere('id', $petId);
+        $this->assertNull($miloPet2['activeInpatient']);
+        $this->assertNotEmpty($miloPet2['dischargeSummaries']);
+        $this->assertSame('IMPROVED', $miloPet2['dischargeSummaries'][0]['dischargeCondition']);
+
+        // 6. Kreloses Parity Additions: Bulk Vital Entries + Cancel Discharge + Queue Visual Flags
+        $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/vitals/bulk", [
+            'entries' => [
+                ['temperatureC' => 39.1, 'weightKg' => 3.5, 'heartRateBpm' => 132, 'recordedAt' => now()->subHours(4)->toIso8601String()],
+                ['temperatureC' => 38.4, 'weightKg' => 3.6, 'heartRateBpm' => 118, 'recordedAt' => now()->toIso8601String()],
+            ],
+        ])->assertStatus(201)->assertJsonPath('data.savedCount', 2);
+
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptId}/transition", [
+            'action' => 'CANCEL_DISCHARGE',
+        ])->assertOk()->assertJsonPath('data.queueStage', 'INPATIENT');
+        $this->assertSame('OCCUPIED', DB::table('facilities')->where('id', $cageId)->value('cage_status'));
+
+        $pqInpatient = $this->withHeaders($headers)->getJson('/api/v1/patient-queue?tab=INPATIENT&dateFilter=ALL')
+            ->assertOk();
+        $miloQueueRow = collect($pqInpatient->json('data.items'))->firstWhere('id', $apptId);
+        $this->assertNotNull($miloQueueRow);
+        $this->assertTrue((bool) $miloQueueRow['isNewCustomer']);
+
+        // 7. Full Edit Booking + Queue Rollback Flows + Ubah Sub Akun
+        $pet2Id = $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/sub-accounts", [
+            'name' => 'Luna',
+            'subjectKind' => 'PET',
+            'species' => 'Kucing',
+        ])->assertStatus(201)->json('data.id');
+
+        $apptEditId = $this->withHeaders($headers)->postJson('/api/v1/appointments', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $petId,
+            'serviceId' => $svcId,
+            'startAt' => now()->toIso8601String(),
+            'endAt' => now()->addMinutes(30)->toIso8601String(),
+            'queueStage' => 'ARRIVED',
+            'isWalkIn' => true,
+        ])->assertStatus(201)->json('data.id');
+
+        // Edit booking while in Kedatangan (ARRIVED): change sub-account, flags, multi-services & notes
+        $this->withHeaders($headers)->putJson("/api/v1/appointments/{$apptEditId}", [
+            'locationId' => $locId,
+            'subAccountId' => $pet2Id,
+            'serviceId' => $svcId,
+            'startAt' => now()->addHour()->toIso8601String(),
+            'endAt' => now()->addHours(2)->toIso8601String(),
+            'queueStage' => 'ARRIVED',
+            'isConfirmed' => true,
+            'isWalkIn' => true,
+            'isEmergency' => true,
+            'isNoSaleRequired' => false,
+            'visitReason' => 'Keluhan baru di meja kedatangan',
+            'notes' => 'Diedit dari Antrean Kedatangan',
+            'services' => [
+                ['serviceId' => $svcId, 'durationMinutes' => 60, 'unitPrice' => 175000],
+            ],
+        ])->assertOk();
+
+        $ovEdited = $this->withHeaders($headers)->getJson("/api/v1/appointments/{$apptEditId}/overview")->assertOk();
+        $this->assertSame($pet2Id, $ovEdited->json('data.booking.subAccountId'));
+        $this->assertTrue((bool) $ovEdited->json('data.booking.isEmergency'));
+        $this->assertSame('Diedit dari Antrean Kedatangan', $ovEdited->json('data.booking.notes'));
+        $this->assertEqualsWithDelta(175000.0, (float) $ovEdited->json('data.summary.servicesTotal'), 0.01);
+
+        // Rollback sequence: ARRIVED -> SCHEDULED -> TENTATIVE -> CONFIRMED -> STARTED -> DISPENSE -> PAYMENT -> DISPENSE
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptEditId}/transition", ['action' => 'RETURN_SCHEDULED'])
+            ->assertOk()->assertJsonPath('data.queueStage', 'SCHEDULED');
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptEditId}/transition", ['action' => 'SET_TENTATIVE'])
+            ->assertOk()->assertJsonPath('data.isConfirmed', false);
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptEditId}/transition", ['action' => 'START_CONSULT'])
+            ->assertOk()->assertJsonPath('data.queueStage', 'STARTED');
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptEditId}/transition", ['action' => 'SEND_DISPENSE'])
+            ->assertOk()->assertJsonPath('data.queueStage', 'DISPENSE');
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptEditId}/transition", ['action' => 'RETURN_STARTED'])
+            ->assertOk()->assertJsonPath('data.queueStage', 'STARTED');
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptEditId}/transition", ['action' => 'SEND_PAYMENT'])
+            ->assertOk()->assertJsonPath('data.queueStage', 'PAYMENT');
+        $this->withHeaders($headers)->postJson("/api/v1/patient-queue/{$apptEditId}/transition", ['action' => 'RETURN_DISPENSE'])
+            ->assertOk()->assertJsonPath('data.queueStage', 'DISPENSE');
+
+        // Switch sub-account back to Milo via Ubah Sub Akun endpoint
+        $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptEditId}/switch-patient", [
+            'subAccountId' => $petId,
+        ])->assertOk()->assertJsonPath('data.subAccountId', $petId);
+    }
 }

@@ -5,14 +5,19 @@ import {
   BedDouble,
   Bell,
   Calendar as CalendarIcon,
+  Calculator,
+  CheckCircle2,
   ClipboardCheck,
+  ClipboardList,
   Clock,
   FileCheck2,
   FileText,
   History,
   LayoutGrid,
+  LineChart,
   List,
   ListChecks,
+  MessageSquareHeart,
   Mic,
   MicOff,
   MoreHorizontal,
@@ -22,10 +27,15 @@ import {
   Printer,
   ReceiptText,
   Repeat,
+  RotateCcw,
   Search,
+  Send,
   ShieldAlert,
   ShoppingBag,
+  Sparkles,
   Stethoscope,
+  Syringe,
+  TableProperties,
   Trash2,
   UserCheck,
   Wallet,
@@ -33,7 +43,16 @@ import {
 } from 'lucide-react';
 import type { AppointmentItem, ClinicBranding, CustomerItem, LocationItem, ProductItem, ServiceItem, StaffItem } from '../types/erp';
 import { ClinicLetterhead } from '../components/ClinicLetterhead';
+import { EditBookingModal, type EditBookingSeed } from '../components/EditBookingModal';
+import { InpatientCalculatorsPanel } from '../components/InpatientCalculatorsPanel';
+import { InpatientDischargeModal, type DischargeSummaryRecord } from '../components/InpatientDischargeModal';
+import { InpatientNurseStation } from '../components/InpatientNurseStation';
+import { InpatientWardBoard } from '../components/InpatientWardBoard';
+import { PatientHealthBookModal } from '../components/PatientHealthBookModal';
+import { RxSlipModal, type RxSlipItem } from '../components/RxSlipModal';
+import { SignaturePadModal } from '../components/SignaturePadModal';
 import { StatusPill } from '../components/StatusPill';
+import { VitalTrendAndBulkModal } from '../components/VitalTrendAndBulkModal';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
 import { api } from '../services/api';
 import { setHashRoute, type ParsedRoute } from '../utils/deepLink';
@@ -47,6 +66,8 @@ interface CalendarViewProps {
   locations: LocationItem[];
   liveConnected: boolean;
   restrictToOwnBookings: boolean;
+  currentStaffId?: string | null;
+  currentStaffName?: string;
   routeState?: ParsedRoute;
   clinicBranding?: ClinicBranding;
   onCreateAppointment: (payload: { facilityId?: string | null; customerId: string; subAccountId?: string | null; serviceId: string; staffId?: string | null; startAt: string; endAt: string; notes: string }) => Promise<void>;
@@ -57,9 +78,9 @@ interface CalendarViewProps {
   onOpenFinance?: () => void;
 }
 
-type CalTab = 'schedule' | 'patientQueue' | 'waitlist' | 'soap';
+type CalTab = 'schedule' | 'patientQueue' | 'wardBoard' | 'nurseStation' | 'waitlist' | 'soap';
 type QueueLane = 'ONLINE' | 'SCHEDULED' | 'ARRIVED' | 'STARTED' | 'DISPENSE' | 'PAYMENT' | 'DONE' | 'INPATIENT';
-type OverviewTab = 'overview' | 'letters' | 'history' | 'notifications' | 'oldCart' | 'pastBookings';
+type OverviewTab = 'overview' | 'inpatientSheet' | 'letters' | 'history' | 'notifications' | 'oldCart' | 'pastBookings';
 
 interface PatientQueueRow {
   id: string;
@@ -71,9 +92,12 @@ interface PatientQueueRow {
   isRunningLate: boolean;
   isWalkIn: boolean;
   isNoSaleRequired: boolean;
+  isNewCustomer?: boolean;
+  isFollowUp?: boolean;
   isEmergency: boolean;
   isOffsite: boolean;
   isPendingDoctorDecision?: boolean;
+  inpatientDischargedAt?: string | null;
   arrivedAt?: string | null;
   startedAt?: string | null;
   customerId: string;
@@ -109,7 +133,7 @@ interface PatientQueueRow {
 
 interface WaitlistRow { id: string; customerName: string; patientName: string | null; serviceName: string; preferredDate: string; status: string; notes: string | null; }
 interface SoapRow { id: string; patient_name: string; first_name: string; last_name: string; diagnosis_code: string | null; diagnosis_label: string; subjective_text?: string | null; objective_text?: string | null; assessment_text: string | null; plan_text: string | null; created_at: string; }
-interface FacilityOption { id: string; name: string; locationId: string; capacity: number; }
+interface FacilityOption { id: string; name: string; locationId: string; capacity: number; facilityType?: string; wardZone?: string; cageStatus?: string; }
 interface DiagramPin { diagram: 'CAT_DORSAL' | 'DOG_DORSAL' | 'DENTAL_CANINE'; x: number; y: number; label: string; }
 
 interface BookingOverviewData {
@@ -131,6 +155,8 @@ interface BookingOverviewData {
     startAt: string;
     status: string;
     queueStage: QueueLane;
+    isConfirmed?: boolean;
+    isWalkIn?: boolean;
     isNoSaleRequired: boolean;
     isEmergency: boolean;
     isOffsite: boolean;
@@ -140,6 +166,11 @@ interface BookingOverviewData {
     notes: string | null;
     frontDeskInstructions: string | null;
     followUpDate: string | null;
+    inpatientAlertFlags?: string | null;
+    inpatientAdmittedAt?: string | null;
+    inpatientDischargedAt?: string | null;
+    estimatedCostCeiling?: number | null;
+    cageBilledThroughDate?: string | null;
     overdueInvoicesCount: number;
     linkedInvoiceId: string | null;
     linkedInvoiceNo: string | null;
@@ -151,11 +182,20 @@ interface BookingOverviewData {
   vitals: Array<{ id: string; temperatureC: number | null; weightKg: number | null; behavior: string | null; bcsScore: number | null; bloodGlucose: number | null; mapBp: number | null; crtSec: number | null; heartRateBpm: number | null; mucousMembrane: string | null; spo2Percent: number | null; respiratoryRateBpm: number | null; recordedAt: string }>;
   vitalComparison: Array<{ key: string; title: string; unit: string; latest: string | number | null; previous: string | number | null; change: number | null; recordedAt: string | null }>;
   clinicalNotes: Array<{ id: string; appointmentId: string | null; subAccountId: string; diagnosisCode: string | null; diagnosisLabel: string; noteCategory: string; subjectiveText: string | null; objectiveText: string | null; assessmentText: string | null; planText: string | null; anatomicalAnnotations: DiagramPin[]; staffName: string; createdAt: string }>;
-  letters: Array<{ id: string; letter_type: string; title: string; body: string; is_signed: boolean; signed_by_name: string | null; signed_at: string | null; author_name: string | null; created_at: string }>;
+  letters: Array<{ id: string; letter_type: string; title: string; body: string; is_signed: boolean; signed_by_name: string | null; signature_data_url?: string | null; signed_at: string | null; author_name: string | null; created_at: string }>;
   history: Array<{ id: string; action: string; beforeState: Record<string, unknown> | null; afterState: Record<string, unknown> | null; actorName: string; createdAt: string }>;
   notifications: Array<{ id: string; subject: string | null; channel: string; body: string; sent_at: string; status: string }>;
   pastBookings: Array<{ id: string; startAt: string; serviceName: string; patientName: string | null; queueStage: QueueLane; status: string }>;
   productReminders: Array<{ id: string; name: string; reminder_days: number | null; reminder_message: string | null }>;
+  inpatientLogs?: Array<{ id: string; standingOrderId?: string | null; scheduledAt: string; category: string; instruction: string; dosageNotes: string | null; temperatureC: number | null; weightKg: number | null; heartRateBpm: number | null; respRateBpm: number | null; appetiteStatus: string | null; eliminationNotes: string | null; clinicalNotes: string | null; billableKind?: 'PRODUCT' | 'SERVICE' | null; productName?: string | null; serviceName?: string | null; billableQty?: number; billedCartItemId?: string | null; taskStatus: string; completedByName: string | null; completedAt: string | null }>;
+  standingOrders?: Array<{ id: string; category: string; instruction: string; dosageNotes: string | null; intervalHours: number; totalDoses: number; startAt: string; status: 'ACTIVE' | 'COMPLETED' | 'STOPPED'; billableKind: 'PRODUCT' | 'SERVICE' | null; productName: string | null; serviceName: string | null; billableQty: number; prescribedByName: string | null; doneCount: number; totalLogCount: number }>;
+  shiftHandovers?: Array<{ id: string; handoverDate: string; shiftName: 'PAGI' | 'SIANG' | 'MALAM'; situation: string; background: string | null; assessment: string | null; recommendation: string; outgoingStaffName: string | null; acknowledgedByName: string | null; acknowledgedAt: string | null; createdAt: string }>;
+  dailyReports?: Array<{ id: string; reportDate: string; reportPeriod: 'PAGI' | 'SORE'; moodStatus: string; appetiteStatus: string; temperatureC: number | null; weightKg: number | null; summaryText: string; photoUrl: string | null; sentViaWhatsapp: boolean; authorName: string | null; createdAt: string }>;
+  dischargeSummary?: DischargeSummaryRecord | null;
+  cageTransfers?: Array<{ id: string; fromCageName: string | null; toCageName: string; toWardZone: string; reason: string | null; transferredAt: string }>;
+  depositAlert?: { runningBill: number; depositBalance: number; estimatedCostCeiling: number | null; uncoveredAmount: number; remainingDeposit: number; alertLevel: 'SAFE' | 'DEPOSIT_LOW' | 'DEPOSIT_DEFICIT' | 'OVER_CEILING' };
+  vaccinations?: Array<{ id: string; vaccine_name: string; record_kind: string; administered_date: string; next_due_date: string | null }>;
+  medicalAttachments?: Array<{ id: string; category: string; title: string; fileUrl: string }>;
   clientContext: {
     customerId: string;
     customerName: string;
@@ -175,7 +215,7 @@ const formatMinutesSince = (iso?: string | null) => {
 };
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
-  appointments, customers, services, products = [], staffList, locations, liveConnected, restrictToOwnBookings, routeState, clinicBranding, onCreateAppointment, onUpdateAppointment, onDeleteAppointment, onStatusChange, onRefresh, onOpenFinance,
+  appointments, customers, services, products = [], staffList, locations, liveConnected, restrictToOwnBookings, currentStaffId = null, currentStaffName = '', routeState, clinicBranding, onCreateAppointment, onUpdateAppointment, onDeleteAppointment, onStatusChange, onRefresh, onOpenFinance,
 }) => {
   const VALID_LANES: QueueLane[] = ['ONLINE', 'SCHEDULED', 'ARRIVED', 'STARTED', 'DISPENSE', 'PAYMENT', 'DONE', 'INPATIENT'];
   const [tab, setTab] = useState<CalTab>(() => (routeState?.subTab as CalTab) || 'schedule');
@@ -246,7 +286,101 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [depositModalOpen, setDepositModalOpen] = useState(false);
   const [depositAmount, setDepositAmount] = useState('100000');
   const [rxLabelModalOpen, setRxLabelModalOpen] = useState(false);
+  const [signingLetter, setSigningLetter] = useState<{ id: string; title: string } | null>(null);
+  const [healthBookOpen, setHealthBookOpen] = useState(false);
+  const [obsForm, setObsForm] = useState({
+    category: 'MEDICATION' as 'MEDICATION' | 'FLUID_THERAPY' | 'FEEDING' | 'VITALS' | 'NURSING',
+    instruction: '',
+    dosageNotes: '',
+    temperatureC: '',
+    weightKg: '',
+    appetiteStatus: 'NORMAL' as 'NORMAL' | 'LOW' | 'NONE' | 'ASSISTED',
+    eliminationNotes: '',
+    billableKind: '' as '' | 'PRODUCT' | 'SERVICE',
+    productId: '',
+    serviceId: '',
+    billableQty: '1',
+    autoBillOnDone: true,
+    taskStatus: 'PENDING' as 'PENDING' | 'DONE',
+  });
+  const [alertFlagsInput, setAlertFlagsInput] = useState('');
+  const [costCeilingInput, setCostCeilingInput] = useState('');
   const [subSearch, setSubSearch] = useState('');
+  const [vitalModalState, setVitalModalState] = useState<{ mode: 'CHART' | 'BULK'; metricKey?: string } | null>(null);
+  const [rxSlipItems, setRxSlipItems] = useState<RxSlipItem[] | null>(null);
+  const [overviewMoreOpen, setOverviewMoreOpen] = useState(false);
+  const [editBookingSeed, setEditBookingSeed] = useState<EditBookingSeed | null>(null);
+  const [switchSubModalOpen, setSwitchSubModalOpen] = useState(false);
+  const [switchSubTargetId, setSwitchSubTargetId] = useState('');
+  const [switchSubAgree, setSwitchSubAgree] = useState(false);
+
+  const renderGroupedFacilityOptions = (showCapacity = false) => {
+    const zoneLabels: Record<string, string> = {
+      GENERAL: 'Kandang Umum (General)',
+      ICU: 'Ruang ICU / Kritis',
+      ISOLATION: 'Ruang Isolasi Infeksius',
+      CATTERY: 'Cattery Khusus Kucing',
+      SURGERY: 'Ruang Bedah / Pemulihan',
+      BOARDING: 'Penitipan / Boarding',
+      OTHER: 'Fasilitas Lainnya',
+    };
+    const grouped = new Map<string, FacilityOption[]>();
+    facilities.forEach((f) => {
+      const key = f.facilityType === 'INPATIENT_CAGE' ? (f.wardZone || 'GENERAL') : 'OTHER';
+      const arr = grouped.get(key) ?? [];
+      arr.push(f);
+      grouped.set(key, arr);
+    });
+    return Array.from(grouped.entries()).map(([zoneKey, items]) => (
+      <optgroup key={zoneKey} label={zoneLabels[zoneKey] || zoneKey}>
+        {items.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.name}{showCapacity ? ` (Kap. ${f.capacity})` : ''}
+          </option>
+        ))}
+      </optgroup>
+    ));
+  };
+  const [showCalculators, setShowCalculators] = useState(false);
+  const [showStandingForm, setShowStandingForm] = useState(false);
+  const [standingForm, setStandingForm] = useState({
+    category: 'MEDICATION' as 'MEDICATION' | 'FLUID_THERAPY' | 'FEEDING' | 'VITALS' | 'NURSING',
+    instruction: '',
+    dosageNotes: '',
+    intervalHours: '8',
+    totalDoses: '3',
+    billableKind: '' as '' | 'PRODUCT' | 'SERVICE',
+    productId: '',
+    serviceId: '',
+    billableQty: '1',
+  });
+  const [handoverForm, setHandoverForm] = useState({
+    shiftName: 'PAGI' as 'PAGI' | 'SIANG' | 'MALAM',
+    situation: '',
+    background: '',
+    assessment: '',
+    recommendation: '',
+  });
+  const [dailyForm, setDailyForm] = useState({
+    reportPeriod: 'PAGI' as 'PAGI' | 'SORE' | 'MALAM',
+    moodStatus: 'STABIL' as 'AKTIF' | 'STABIL' | 'LEMAS' | 'KRITIS',
+    appetiteStatus: 'NORMAL' as 'NORMAL' | 'LOW' | 'ASSISTED' | 'NONE',
+    temperatureC: '',
+    weightKg: '',
+    summaryText: '',
+    sendWhatsApp: true,
+    includeRunningBill: true,
+  });
+  const [dailyPhotoFile, setDailyPhotoFile] = useState<File | null>(null);
+  const [dischargeModalTarget, setDischargeModalTarget] = useState<{
+    bookingId: string;
+    patientName: string;
+    species: string | null;
+    customerName: string;
+    facilityName: string;
+    diagnosisText: string | null;
+    existingSummary: DischargeSummaryRecord | null;
+  } | null>(null);
 
   const openBookingOverview = async (appointmentId: string, targetTab: OverviewTab = 'overview', syncUrl = true) => {
     if (!liveConnected) return;
@@ -258,6 +392,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       frontDeskInstructions: res.booking.frontDeskInstructions ?? '',
       followUpDate: res.booking.followUpDate ?? '',
     });
+    setAlertFlagsInput(res.booking.inpatientAlertFlags ?? '');
+    setCostCeilingInput(res.booking.estimatedCostCeiling != null ? String(res.booking.estimatedCostCeiling) : '');
     if (syncUrl) {
       setHashRoute(targetTab === 'overview' ? `/Calendar/bookingOverview/${appointmentId}` : `/Calendar/bookingOverview/${appointmentId}?tab=${targetTab}`);
     }
@@ -290,11 +426,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   useEffect(() => {
     if (!routeState || routeState.nav !== 'calendar') return;
-    if (routeState.subTab && (['schedule', 'patientQueue', 'waitlist', 'soap'] as string[]).includes(routeState.subTab)) {
+    if (routeState.subTab && (['schedule', 'patientQueue', 'wardBoard', 'nurseStation', 'waitlist', 'soap'] as string[]).includes(routeState.subTab)) {
       setTab(routeState.subTab as CalTab);
     }
     if (routeState.subSection === 'BOOKING_OVERVIEW' && routeState.entityId && liveConnected) {
-      const t = (['overview', 'letters', 'history', 'notifications', 'oldCart', 'pastBookings'].includes(routeState.detailTab || '')
+      const t = (['overview', 'inpatientSheet', 'letters', 'history', 'notifications', 'oldCart', 'pastBookings'].includes(routeState.detailTab || '')
         ? routeState.detailTab
         : 'overview') as OverviewTab;
       if (overviewData?.booking.id !== routeState.entityId) {
@@ -400,18 +536,49 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   });
 
   const openEditAppt = (appt: AppointmentItem) => {
-    setFormError(null);
-    setEditingAppt(appt);
-    setCustomerId(appt.customerId);
-    setSubAccountId(appt.subAccountId ?? '');
-    setServiceId(appt.serviceId);
-    setStaffId(appt.staffId ?? '');
-    setFacilityId('');
-    const dt = new Date(appt.startAt);
-    setStartLocal(new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
-    setNotes(appt.notes ?? '');
-    setRepeatPeriod('NONE');
-    setModalOpen(true);
+    setOpenRowMenuId(null);
+    setEditBookingSeed({
+      id: appt.id,
+      locationId: appt.locationId,
+      customerId: appt.customerId,
+      customerName: appt.customerName,
+      subAccountId: appt.subAccountId,
+      serviceId: appt.serviceId,
+      staffId: appt.staffId,
+      facilityId: appt.facilityId ?? null,
+      startAt: appt.startAt,
+      queueStage: appt.queueStage ?? 'SCHEDULED',
+      isConfirmed: appt.isConfirmed ?? (appt.status !== 'PENDING' && appt.status !== 'DRAFT'),
+      isWalkIn: appt.isWalkIn ?? false,
+      isEmergency: appt.isEmergency ?? false,
+      isOffsite: appt.isOffsite ?? false,
+      isNoSaleRequired: appt.isNoSaleRequired ?? false,
+      visitReason: appt.visitReason ?? null,
+      notes: appt.notes,
+    });
+  };
+
+  const openEditFromQueueRow = (row: PatientQueueRow) => {
+    setOpenRowMenuId(null);
+    setEditBookingSeed({
+      id: row.id,
+      locationId: row.locationId,
+      customerId: row.customerId,
+      customerName: row.customerName,
+      subAccountId: row.subAccountId,
+      serviceId: row.serviceId,
+      staffId: row.staffId,
+      facilityId: row.facilityId,
+      startAt: row.startAt,
+      queueStage: row.queueStage,
+      isConfirmed: row.isConfirmed,
+      isWalkIn: row.isWalkIn,
+      isEmergency: row.isEmergency,
+      isOffsite: row.isOffsite,
+      isNoSaleRequired: row.isNoSaleRequired,
+      visitReason: row.visitReason ?? null,
+      notes: row.notes,
+    });
   };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
@@ -465,6 +632,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           {([
             ['schedule', 'Jadwal Booking', <CalendarIcon className="h-3.5 w-3.5" />],
             ['patientQueue', 'Antrean Pasien', <ClipboardCheck className="h-3.5 w-3.5" />],
+            ['wardBoard', 'Peta Kandang Rawat Inap', <BedDouble className="h-3.5 w-3.5" />],
+            ['nurseStation', 'Nurse Station (MAR)', <ClipboardList className="h-3.5 w-3.5" />],
             ['waitlist', 'Daftar Tunggu', <ListChecks className="h-3.5 w-3.5" />],
             ['soap', 'Catatan Klinis SOAP', <FileText className="h-3.5 w-3.5" />],
           ] as Array<[CalTab, string, React.ReactNode]>).map(([k, lbl, icon]) => (
@@ -539,9 +708,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           return (
                             <td key={st.id} onClick={() => { if (slotItems.length === 0) { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(st.id); setStartLocal(`${selectedDate}T${hh}:00`); setNotes(''); setRepeatPeriod('NONE'); setModalOpen(true); } }} className="border-l p-1.5 align-top cursor-pointer hover:bg-teal-50/40" style={{ borderColor: 'var(--border-default)' }}>
                               {slotItems.map((ap) => (
-                                <div key={ap.id} onClick={(ev) => { ev.stopPropagation(); void openBookingOverview(ap.id); }} className="mb-1 rounded-lg border-l-4 bg-teal-50 px-2 py-1 text-[11px] hover:bg-teal-100" style={{ borderLeftColor: ap.serviceColor || '#0F766E' }}>
-                                  <div className="font-bold text-slate-900">{ap.customerName}</div>
-                                  <div className="text-slate-600">{ap.patientName || ap.serviceName}{ap.facilityName ? ` • ${ap.facilityName}` : ''}</div>
+                                <div key={ap.id} onClick={(ev) => { ev.stopPropagation(); void openBookingOverview(ap.id); }} className="mb-1 flex items-start justify-between gap-1 rounded-lg border-l-4 bg-teal-50 px-2 py-1 text-[11px] hover:bg-teal-100" style={{ borderLeftColor: ap.serviceColor || '#0F766E' }}>
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-slate-900 truncate">{ap.customerName}</div>
+                                    <div className="text-slate-600 truncate">{ap.patientName || ap.serviceName}{ap.facilityName ? ` • ${ap.facilityName}` : ''}</div>
+                                  </div>
+                                  <button type="button" title="Edit Booking" onClick={(ev) => { ev.stopPropagation(); openEditAppt(ap); }} className="shrink-0 rounded p-0.5 text-slate-500 hover:bg-white hover:text-teal-800"><Pencil className="h-3 w-3" /></button>
                                 </div>
                               ))}
                             </td>
@@ -582,6 +754,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB PETA KANDANG VISUAL RAWAT INAP */}
+      {tab === 'wardBoard' && (
+        <InpatientWardBoard
+          locations={locations}
+          liveConnected={liveConnected}
+          onOpenPatientWorkspace={(apptId) => { void openBookingOverview(apptId, 'inpatientSheet'); }}
+        />
+      )}
+
+      {/* TAB NURSE STATION / MAR LINTAS PASIEN */}
+      {tab === 'nurseStation' && (
+        <InpatientNurseStation
+          locations={locations}
+          liveConnected={liveConnected}
+          onOpenPatientWorkspace={(apptId) => { void openBookingOverview(apptId, 'inpatientSheet'); }}
+        />
       )}
 
       {/* TAB 2: ANTREAN PASIEN 8 TAHAP (DENGAN MENU ⋯ KRELOSES PARITY) */}
@@ -627,9 +817,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             )}
             {pqTab === 'INPATIENT' && (
               <>
+                <button type="button" onClick={() => goCalTab('wardBoard')} className="rounded-lg bg-purple-700 px-3 py-1.5 font-semibold text-white hover:bg-purple-800">
+                  Buka Peta Kandang Visual &amp; Sterilisasi
+                </button>
+                <button type="button" onClick={() => goCalTab('nurseStation')} className="rounded-lg border border-purple-300 bg-purple-50 px-3 py-1.5 font-semibold text-purple-900 hover:bg-purple-100">
+                  Buka Nurse Station (MAR)
+                </button>
                 <select value={pqFacilityId} onChange={(e) => setPqFacilityId(e.target.value)} className="rounded-lg border px-2.5 py-1.5 font-medium">
                   <option value="">Semua Fasilitas Admisi</option>
-                  {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  {renderGroupedFacilityOptions()}
                 </select>
                 <select value={pqLeadDoctorId} onChange={(e) => setPqLeadDoctorId(e.target.value)} className="rounded-lg border px-2.5 py-1.5 font-medium">
                   <option value="">Semua Dokter Utama</option>
@@ -639,13 +835,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             )}
             <select value={pqStaffId} onChange={(e) => setPqStaffId(e.target.value)} className="rounded-lg border px-2.5 py-1.5 font-medium">
               <option value="">Semua Staf</option>
+              {currentStaffId && <option value={currentStaffId}>Hanya Saya ({currentStaffName || 'Saya'})</option>}
               {staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}
             </select>
             <div className="relative flex-1 min-w-[180px]">
               <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
               <input placeholder="Cari klien, pasien, atau servis..." value={pqSearch} onChange={(e) => setPqSearch(e.target.value)} className="w-full rounded-lg border pl-8 pr-3 py-1.5" />
             </div>
-            <button type="button" onClick={() => { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(staffList[0]?.id ?? ''); setFacilityId(''); setVisitReason(''); setRepeatPeriod('NONE'); setNotes(''); setModalOpen(true); }} className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 font-semibold text-white">
+            <button type="button" onClick={() => { setEditingAppt(null); setFormError(null); setCustomerId(customers[0]?.id ?? ''); setSubAccountId(customers[0]?.subAccounts[0]?.id ?? ''); setServiceId(services[0]?.id ?? ''); setStaffId(staffList[0]?.id ?? ''); setFacilityId(''); setVisitReason(''); setRepeatPeriod('NONE'); setIsWalkInFlag(true); setIsEmergencyFlag(false); setNotes(''); setModalOpen(true); }} className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 font-semibold text-white">
               <Plus className="h-3.5 w-3.5" /> Buat Booking
             </button>
           </div>
@@ -661,15 +858,41 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <tr key={row.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3 text-xs font-semibold tabular-nums text-teal-700"><button type="button" onClick={() => void openBookingOverview(row.id)} className="hover:underline">{new Date(row.inpatientAdmittedAt ?? row.startAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}</button></td>
                       <td className="px-4 py-3 text-xs font-bold tabular-nums">{row.durationInDays} hr</td>
-                      <td className="px-4 py-3 text-xs"><div className="font-semibold text-slate-900">{row.customerName}</div><div className="text-slate-500">{row.patientName ? `${row.patientName}${row.species ? ` (${row.species})` : ''}` : '-'}</div></td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-1 font-semibold text-slate-900">
+                          <span>{row.customerName}</span>
+                          {row.isNoSaleRequired && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Bebas Biaya</span>}
+                          {row.isNewCustomer && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">Klien Baru</span>}
+                          {row.isFollowUp && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">Kontrol</span>}
+                        </div>
+                        <div className="text-slate-500">{row.patientName ? `${row.patientName}${row.species ? ` (${row.species})` : ''}` : '-'}</div>
+                        {row.notes && <div className="mt-0.5 text-[11px] italic text-slate-400 truncate max-w-[220px]">{row.notes}</div>}
+                      </td>
                       <td className="px-4 py-3 text-xs">{row.facilityName}</td>
                       <td className="px-4 py-3 text-xs">{row.leadDoctorName}</td>
                       <td className="px-4 py-3 text-xs text-slate-600">{row.inpatientDiagnosis || '-'}</td>
                       <td className="px-4 py-3 text-xs text-slate-600">{row.inpatientTreatment || '-'}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex gap-1">
-                          <button type="button" onClick={() => void handleQueueTransition(row.id, 'DISCHARGE_INPATIENT', { sendToPayment: true })} className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white">Pulangkan</button>
-                          <button type="button" onClick={() => { setInpatientModal(row); setInpForm({ facilityId: row.facilityId ?? '', leadDoctorId: row.leadDoctorId ?? row.staffId ?? '', inpatientDiagnosis: row.inpatientDiagnosis ?? '', inpatientTreatment: row.inpatientTreatment ?? '' }); }} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-slate-700">Edit</button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDischargeModalTarget({
+                                bookingId: row.id,
+                                patientName: row.patientName || 'Pasien Rawat Inap',
+                                species: row.species,
+                                customerName: row.customerName,
+                                facilityName: row.facilityName,
+                                diagnosisText: row.inpatientDiagnosis,
+                                existingSummary: null,
+                              })
+                            }
+                            className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                          >
+                            Paket Pulang
+                          </button>
+                          <button type="button" onClick={() => openEditFromQueueRow(row)} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">Edit Booking</button>
+                          <button type="button" onClick={() => { setInpatientModal(row); setInpForm({ facilityId: row.facilityId ?? '', leadDoctorId: row.leadDoctorId ?? row.staffId ?? '', inpatientDiagnosis: row.inpatientDiagnosis ?? '', inpatientTreatment: row.inpatientTreatment ?? '' }); }} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-purple-700 hover:bg-purple-50">Edit Inap</button>
                           <button type="button" onClick={() => void handleQueueTransition(row.id, 'RETURN_ARRIVED')} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-amber-700">Ke Kedatangan</button>
                         </div>
                       </td>
@@ -707,7 +930,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs">
-                        <div className="font-semibold text-slate-900">{row.customerName}</div>
+                        <div className="flex flex-wrap items-center gap-1 font-semibold text-slate-900">
+                          <span>{row.customerName}</span>
+                          {row.isNoSaleRequired && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Bebas Biaya</span>}
+                          {row.isNewCustomer && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">Klien Baru</span>}
+                          {row.isFollowUp && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">Kontrol</span>}
+                        </div>
                         {row.patientName && <div className="text-slate-500">{row.patientName}{row.species ? ` (${row.species})` : ''}</div>}
                         {row.notes && <div className="mt-0.5 text-[11px] italic text-amber-700">{row.notes}</div>}
                       </td>
@@ -752,11 +980,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           <button type="button" onClick={() => setOpenRowMenuId(openRowMenuId === row.id ? null : row.id)} className="rounded-lg border p-1 text-slate-600 hover:bg-slate-100" title="Aksi Lainnya"><MoreHorizontal className="h-4 w-4" /></button>
 
                           {openRowMenuId === row.id && (
-                            <div className="absolute right-4 top-10 z-30 w-48 rounded-xl border bg-white py-1 text-left text-xs shadow-lg" style={{ borderColor: 'var(--border-default)' }}>
+                            <div className="absolute right-4 top-10 z-30 w-56 rounded-xl border bg-white py-1 text-left text-xs shadow-lg" style={{ borderColor: 'var(--border-default)' }}>
                               <button type="button" onClick={() => { setOpenRowMenuId(null); void openBookingOverview(row.id); }} className="block w-full px-3 py-1.5 hover:bg-slate-50 font-semibold text-teal-700">Buka Booking Overview</button>
-                              {pqTab === 'SCHEDULED' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'TOGGLE_LATE')} className="block w-full px-3 py-1.5 hover:bg-slate-50">{row.isRunningLate ? 'Hapus Tanda Terlambat' : 'Tanda Klien Terlambat'}</button>}
+                              <button type="button" onClick={() => openEditFromQueueRow(row)} className="block w-full px-3 py-1.5 hover:bg-slate-50 font-semibold text-slate-800">Edit Booking</button>
+                              <div className="my-1 border-t" />
+                              {pqTab === 'SCHEDULED' && !row.isConfirmed && <button type="button" onClick={() => void handleQueueTransition(row.id, 'CONFIRM')} className="block w-full px-3 py-1.5 hover:bg-slate-50">Konfirmasi</button>}
+                              {pqTab === 'SCHEDULED' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'MARK_ARRIVED')} className="block w-full px-3 py-1.5 hover:bg-slate-50">Klien Datang</button>}
+                              {pqTab === 'SCHEDULED' && row.isConfirmed && <button type="button" onClick={() => void handleQueueTransition(row.id, 'START_CONSULT')} className="block w-full px-3 py-1.5 hover:bg-slate-50">Mulai</button>}
+                              {pqTab === 'SCHEDULED' && row.isConfirmed && <button type="button" onClick={() => void handleQueueTransition(row.id, 'SET_TENTATIVE')} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-amber-700">Atur sebagai Terdaftar Sementara</button>}
+                              {(pqTab === 'SCHEDULED' || pqTab === 'ARRIVED') && <button type="button" onClick={() => void handleQueueTransition(row.id, 'TOGGLE_LATE')} className="block w-full px-3 py-1.5 hover:bg-slate-50">{row.isRunningLate ? 'Hapus Tanda Terlambat' : 'Tanda Klien Terlambat'}</button>}
+                              {pqTab === 'ARRIVED' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'RETURN_SCHEDULED')} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-amber-700">Kembalikan ke Terjadwal</button>}
+                              {pqTab === 'STARTED' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'RETURN_ARRIVED')} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-amber-700">Kembalikan ke Kedatangan</button>}
+                              {pqTab === 'DISPENSE' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'RETURN_STARTED')} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-amber-700">Kembali ke Memulai</button>}
+                              {pqTab === 'PAYMENT' && !row.linkedInvoiceId && <button type="button" onClick={() => void handleQueueTransition(row.id, 'RETURN_DISPENSE')} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-amber-700">Kembalikan ke Apotek</button>}
                               {(pqTab === 'ARRIVED' || pqTab === 'STARTED') && <button type="button" onClick={() => { setOpenRowMenuId(null); setInpatientModal(row); setInpForm({ facilityId: row.facilityId ?? '', leadDoctorId: row.leadDoctorId ?? row.staffId ?? '', inpatientDiagnosis: row.inpatientDiagnosis ?? '', inpatientTreatment: row.inpatientTreatment ?? '' }); }} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-purple-700">Admisi Rawat Inap</button>}
                               {pqTab === 'PAYMENT' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'COMPLETE_VISIT')} className="block w-full px-3 py-1.5 hover:bg-slate-50 text-emerald-700">Tandai Selesai</button>}
+                              {(row.inpatientAdmittedAt || row.inpatientDischargedAt) && (
+                                <button type="button" onClick={() => void handleQueueTransition(row.id, 'CANCEL_DISCHARGE')} className="block w-full px-3 py-1.5 hover:bg-purple-50 text-purple-700 font-semibold">Batalkan Rawat Inap</button>
+                              )}
+                              <div className="my-1 border-t" />
                               <button type="button" onClick={() => { setOpenRowMenuId(null); openFollowUpBooking(row.customerId, row.subAccountId, row.serviceId, row.staffId); }} className="block w-full px-3 py-1.5 hover:bg-slate-50">Booking-lanjutan</button>
                               {pqTab !== 'DONE' && <button type="button" onClick={() => void handleQueueTransition(row.id, 'CANCEL')} className="block w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600">Batalkan Booking</button>}
                             </div>
@@ -876,7 +1118,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <select disabled={Boolean(editingAppt)} value={subAccountId} onChange={(e) => setSubAccountId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100"><option value="">-- Pasien --</option>{selectedCustomer?.subAccounts.map((sa) => <option key={sa.id} value={sa.id}>{sa.name}</option>)}</select>
               <select disabled={Boolean(editingAppt)} value={serviceId} onChange={(e) => setServiceId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm disabled:bg-slate-100">{services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
               <select value={staffId} onChange={(e) => setStaffId(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">{staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}</select>
-              <select value={facilityId} onChange={(e) => setFacilityId(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm"><option value="">-- Fasilitas / Ruangan / Kandang (Opsional) --</option>{facilities.map((f) => <option key={f.id} value={f.id}>{f.name} (Kap. {f.capacity})</option>)}</select>
+              <select value={facilityId} onChange={(e) => setFacilityId(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm"><option value="">-- Fasilitas / Ruangan / Kandang (Opsional) --</option>{renderGroupedFacilityOptions(true)}</select>
               <input type="datetime-local" required value={startLocal} onChange={(e) => setStartLocal(e.target.value)} className="col-span-2 rounded-xl border px-3 py-2 text-sm" />
               {!editingAppt && (
                 <>
@@ -914,7 +1156,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <form onSubmit={async (e) => { e.preventDefault(); await handleQueueTransition(inpatientModal.id, inpatientModal.queueStage === 'INPATIENT' ? 'UPDATE_INPATIENT' : 'ADMIT_INPATIENT', { facilityId: inpForm.facilityId || null, leadDoctorId: inpForm.leadDoctorId || null, inpatientDiagnosis: inpForm.inpatientDiagnosis || null, inpatientTreatment: inpForm.inpatientTreatment || null }); setInpatientModal(null); }} className="w-full max-w-md space-y-3 rounded-2xl border bg-white p-6">
             <div className="flex items-center justify-between"><h2 className="text-base font-bold">{inpatientModal.queueStage === 'INPATIENT' ? 'Edit Kasus Rawat Inap' : 'Admisi ke Rawat Inap'}</h2><button type="button" onClick={() => setInpatientModal(null)}><X className="h-4 w-4" /></button></div>
             <div className="rounded-xl bg-purple-50 p-2.5 text-xs font-medium text-purple-900">{inpatientModal.customerName} {inpatientModal.patientName ? `• ${inpatientModal.patientName}` : ''}</div>
-            <select value={inpForm.facilityId} onChange={(e) => setInpForm({ ...inpForm, facilityId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm"><option value="">-- Pilih Fasilitas / Kandang Admisi --</option>{facilities.map((f) => <option key={f.id} value={f.id}>{f.name} (Kap. {f.capacity})</option>)}</select>
+            <select value={inpForm.facilityId} onChange={(e) => setInpForm({ ...inpForm, facilityId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm"><option value="">-- Pilih Fasilitas / Kandang Admisi --</option>{renderGroupedFacilityOptions(true)}</select>
             <select value={inpForm.leadDoctorId} onChange={(e) => setInpForm({ ...inpForm, leadDoctorId: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm"><option value="">-- Dokter Utama --</option>{staffList.map((st) => <option key={st.id} value={st.id}>{st.fullName}</option>)}</select>
             <textarea rows={2} placeholder="Diagnosis Rawat Inap" value={inpForm.inpatientDiagnosis} onChange={(e) => setInpForm({ ...inpForm, inpatientDiagnosis: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
             <textarea rows={2} placeholder="Rencana / Tindakan Perawatan" value={inpForm.inpatientTreatment} onChange={(e) => setInpForm({ ...inpForm, inpatientTreatment: e.target.value })} className="w-full rounded-xl border px-3 py-2 text-sm" />
@@ -942,15 +1184,101 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditBookingSeed({
+                      id: overviewData.booking.id,
+                      locationId: overviewData.booking.locationId,
+                      customerId: overviewData.booking.customerId,
+                      customerName: overviewData.booking.customerName,
+                      subAccountId: overviewData.booking.subAccountId,
+                      serviceId: overviewData.services[0]?.serviceId || services[0]?.id || '',
+                      staffId: overviewData.booking.staffId,
+                      facilityId: overviewData.booking.facilityId,
+                      startAt: overviewData.booking.startAt,
+                      queueStage: overviewData.booking.queueStage,
+                      isConfirmed: overviewData.booking.isConfirmed,
+                      isWalkIn: overviewData.booking.isWalkIn,
+                      isEmergency: overviewData.booking.isEmergency,
+                      isOffsite: overviewData.booking.isOffsite,
+                      isNoSaleRequired: overviewData.booking.isNoSaleRequired,
+                      visitReason: overviewData.booking.visitReason,
+                      notes: overviewData.booking.notes,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Edit Booking
+                </button>
                 <button type="button" onClick={() => setDepositModalOpen(true)} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-50"><Wallet className="h-3.5 w-3.5" /> Deposit</button>
                 <button type="button" onClick={() => void handleQueueTransition(overviewData.booking.id, 'ASSIGN_TO_ME')} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold hover:bg-slate-50"><UserCheck className="h-3.5 w-3.5" /> Tugaskan Saya</button>
                 <button type="button" onClick={async () => { await api.put(`/appointments/${overviewData.booking.id}/overview`, { isNoSaleRequired: !overviewData.booking.isNoSaleRequired }); await openBookingOverview(overviewData.booking.id); await loadPatientQueue(); }} className="rounded-xl border px-3 py-1.5 font-semibold hover:bg-slate-50">{overviewData.booking.isNoSaleRequired ? 'Aktifkan Biaya' : 'Bebas Biaya'}</button>
                 <button type="button" onClick={() => void handleQueueTransition(overviewData.booking.id, 'CONVERT_INPATIENT_CASE')} className="rounded-xl border border-purple-300 px-3 py-1.5 font-semibold text-purple-700 hover:bg-purple-50">Kasus Inap</button>
+                {overviewData.booking.queueStage !== 'INPATIENT' && (overviewData.booking.inpatientAdmittedAt || overviewData.booking.inpatientDischargedAt || overviewData.dischargeSummary) && (
+                  <button type="button" onClick={() => void handleQueueTransition(overviewData.booking.id, 'CANCEL_DISCHARGE')} className="inline-flex items-center gap-1 rounded-xl border border-purple-400 bg-purple-50 px-3 py-1.5 font-semibold text-purple-800 hover:bg-purple-100"><RotateCcw className="h-3.5 w-3.5" /> Batalkan Rawat Inap</button>
+                )}
                 <button type="button" onClick={() => openFollowUpBooking(overviewData.booking.customerId, overviewData.booking.subAccountId, overviewData.services[0]?.serviceId, overviewData.booking.staffId)} className="rounded-xl border px-3 py-1.5 font-semibold hover:bg-slate-50">Booking-lanjutan</button>
                 <button type="button" onClick={() => void handleQueueTransition(overviewData.booking.id, 'COMPLETE_CONSULT')} className="rounded-xl bg-indigo-700 px-3 py-1.5 font-semibold text-white">Selesai Konsultasi</button>
                 {!overviewData.booking.isNoSaleRequired && !overviewData.booking.linkedInvoiceId && (
                   <button type="button" onClick={() => void handleCreateInvoiceFromBooking(overviewData.booking.id, overviewData.booking.locationId, overviewData.booking.customerId, overviewData.booking.subAccountId)} className="rounded-xl bg-amber-600 px-3 py-1.5 font-semibold text-white">Buat Invoice POS</button>
                 )}
+                <div className="relative">
+                  <button type="button" onClick={() => setOverviewMoreOpen((p) => !p)} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50">
+                    Lainnya <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                  {overviewMoreOpen && (
+                    <div className="absolute right-0 top-9 z-40 w-52 rounded-xl border bg-white py-1 text-left shadow-lg">
+                      {overviewData.booking.queueStage === 'INPATIENT' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverviewMoreOpen(false);
+                            setDischargeModalTarget({
+                              bookingId: overviewData.booking.id,
+                              patientName: overviewData.booking.patientName || 'Pasien Rawat Inap',
+                              species: overviewData.booking.species,
+                              customerName: overviewData.booking.customerName,
+                              facilityName: overviewData.booking.facilityName,
+                              diagnosisText: overviewData.booking.diagnosisText,
+                              existingSummary: overviewData.dischargeSummary ?? null,
+                            });
+                          }}
+                          className="block w-full px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-50"
+                        >
+                          Pulangkan Pasien
+                        </button>
+                      )}
+                      {overviewData.booking.queueStage !== 'INPATIENT' && (overviewData.booking.inpatientAdmittedAt || overviewData.booking.inpatientDischargedAt || overviewData.dischargeSummary) && (
+                        <button type="button" onClick={() => { setOverviewMoreOpen(false); void handleQueueTransition(overviewData.booking.id, 'CANCEL_DISCHARGE'); }} className="block w-full px-3 py-1.5 font-semibold text-purple-700 hover:bg-purple-50">Batalkan Rawat Inap</button>
+                      )}
+                      <button type="button" onClick={() => { setOverviewMoreOpen(false); setRxLabelModalOpen(true); }} className="block w-full px-3 py-1.5 hover:bg-slate-50">Cetak Label Resep</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOverviewMoreOpen(false);
+                          setSwitchSubTargetId(overviewData.booking.subAccountId || '');
+                          setSwitchSubAgree(false);
+                          setSwitchSubModalOpen(true);
+                        }}
+                        className="block w-full px-3 py-1.5 hover:bg-slate-50 font-semibold text-slate-800"
+                      >
+                        Ubah Sub Akun
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOverviewMoreOpen(false);
+                          const rx = overviewData.cartItems.filter((ci) => ci.isPrescribed);
+                          setRxSlipItems(rx.length > 0 ? rx : overviewData.cartItems);
+                        }}
+                        className="block w-full px-3 py-1.5 hover:bg-slate-50 text-indigo-700 font-semibold"
+                      >
+                        Slip Resep Obat
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -965,7 +1293,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <div className="inline-flex flex-wrap rounded-xl border p-1 text-xs font-semibold">
                 {([
                   ['overview', 'Gambaran'],
-                  ['letters', `Surat (${overviewData.letters.length})`],
+                  ['inpatientSheet', `Observasi Rawat Inap (${overviewData.inpatientLogs?.length ?? 0})`],
+                  ['letters', `Surat & TTD (${overviewData.letters.length})`],
                   ['history', `Histori (${overviewData.history.length})`],
                   ['notifications', `Notifikasi (${overviewData.notifications.length})`],
                   ['oldCart', `Keranjang Lama (${overviewData.historicalCart.length})`],
@@ -1017,17 +1346,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
                     {/* STATISTIK 11-METRIK VITAL COMPARISON TABLE */}
                     <div className="rounded-xl border p-4 space-y-3">
-                      <h3 className="flex items-center gap-1.5 font-bold text-sm"><Activity className="h-4 w-4 text-teal-700" /> Statistik Tanda Vital (11 Metrik: Terbaru vs Sebelumnya)</h3>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-1.5 font-bold text-sm"><Activity className="h-4 w-4 text-teal-700" /> Statistik Tanda Vital (11 Metrik: Terbaru vs Sebelumnya)</h3>
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <button type="button" onClick={() => setVitalModalState({ mode: 'CHART', metricKey: 'temperatureC' })} className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-semibold text-teal-800 hover:bg-teal-50"><LineChart className="h-3.5 w-3.5" /> Lihat Data Historis</button>
+                          <button type="button" onClick={() => setVitalModalState({ mode: 'BULK' })} className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"><TableProperties className="h-3.5 w-3.5" /> Entri Massal</button>
+                        </div>
+                      </div>
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="border-b bg-slate-50 text-slate-500"><tr><th className="px-2 py-1.5">Perhitungan</th><th className="px-2 py-1.5">Terbaru</th><th className="px-2 py-1.5">Sebelumnya</th><th className="px-2 py-1.5">Perubahan</th></tr></thead>
+                          <thead className="border-b bg-slate-50 text-slate-500"><tr><th className="px-2 py-1.5">Perhitungan</th><th className="px-2 py-1.5">Terbaru</th><th className="px-2 py-1.5">Sebelumnya</th><th className="px-2 py-1.5">Perubahan</th><th className="px-2 py-1.5 text-right">Histori</th></tr></thead>
                           <tbody className="divide-y">
                             {overviewData.vitalComparison.map((vc) => (
-                              <tr key={vc.key}>
-                                <td className="px-2 py-1 font-medium">{vc.title}</td>
+                              <tr key={vc.key} onClick={() => setVitalModalState({ mode: 'CHART', metricKey: vc.key })} className="cursor-pointer hover:bg-teal-50/40">
+                                <td className="px-2 py-1 font-medium text-teal-900">{vc.title}</td>
                                 <td className="px-2 py-1 font-bold tabular-nums text-teal-800">{vc.latest !== null ? `${vc.latest} ${vc.unit}` : '-'}</td>
                                 <td className="px-2 py-1 tabular-nums text-slate-500">{vc.previous !== null ? `${vc.previous} ${vc.unit}` : '-'}</td>
                                 <td className={`px-2 py-1 tabular-nums font-semibold ${vc.change && vc.change > 0 ? 'text-amber-700' : vc.change && vc.change < 0 ? 'text-sky-700' : 'text-slate-400'}`}>{vc.change !== null ? `${vc.change > 0 ? '+' : ''}${vc.change}` : '-'}</td>
+                                <td className="px-2 py-1 text-right"><button type="button" onClick={(e) => { e.stopPropagation(); setVitalModalState({ mode: 'CHART', metricKey: vc.key }); }} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 hover:bg-teal-100"><LineChart className="h-3 w-3" /> Grafik</button></td>
                               </tr>
                             ))}
                           </tbody>
@@ -1049,19 +1385,28 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </form>
                     </div>
 
-                    {/* KERANJANG PASIEN + CETAK LABEL RESEP */}
+                    {/* KERANJANG PASIEN + CETAK LABEL RESEP + SLIP RESEP OBAT */}
                     <div className="rounded-xl border p-4 space-y-2.5">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="flex items-center gap-1.5 font-bold text-sm"><ShoppingBag className="h-4 w-4 text-teal-700" /> Keranjang Pasien</h3>
                         {overviewData.cartItems.some((ci) => ci.isPrescribed) && (
-                          <button type="button" onClick={() => setRxLabelModalOpen(true)} className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"><Printer className="h-3 w-3" /> Cetak Label Resep</button>
+                          <div className="flex items-center gap-1.5">
+                            <button type="button" onClick={() => setRxSlipItems(overviewData.cartItems.filter((ci) => ci.isPrescribed))} className="inline-flex items-center gap-1 rounded-lg bg-indigo-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-800"><FileText className="h-3 w-3" /> Slip Resep Obat</button>
+                            <button type="button" onClick={() => setRxLabelModalOpen(true)} className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"><Printer className="h-3 w-3" /> Cetak Label Resep</button>
+                          </div>
                         )}
                       </div>
                       <div className="space-y-1 text-xs">
                         {overviewData.cartItems.map((ci) => (
-                          <div key={ci.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5">
+                          <div key={ci.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
                             <div><span className="font-semibold">{ci.description}</span> &times;{ci.quantity}{ci.isPrescribed && <span className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">{ci.isDispensed ? 'Diserahkan' : 'Resep (Apotek)'}</span>}{ci.stockQtyAtLocation !== null && <span className="ml-1.5 text-[10px] text-slate-500">Stok: {ci.stockQtyAtLocation}</span>}</div>
-                            <div className="flex items-center gap-2"><span className="tabular-nums font-semibold">Rp {ci.lineTotal.toLocaleString('id-ID')}</span><button type="button" onClick={async () => { await api.delete(`/appointments/${overviewData.booking.id}/cart-items/${ci.id}`); await openBookingOverview(overviewData.booking.id); }} className="text-rose-600">&times;</button></div>
+                            <div className="flex items-center gap-2">
+                              {ci.isPrescribed && (
+                                <button type="button" onClick={() => setRxSlipItems([ci])} className="rounded border border-indigo-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-50">Slip Resep</button>
+                              )}
+                              <span className="tabular-nums font-semibold">Rp {ci.lineTotal.toLocaleString('id-ID')}</span>
+                              <button type="button" onClick={async () => { await api.delete(`/appointments/${overviewData.booking.id}/cart-items/${ci.id}`); await openBookingOverview(overviewData.booking.id); }} className="text-rose-600">&times;</button>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -1149,6 +1494,505 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   </>
                 )}
 
+                {ovTab === 'inpatientSheet' && (
+                  <div className="space-y-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50/70 p-3.5">
+                      <div>
+                        <div className="font-bold text-sm text-purple-950 flex items-center gap-1.5"><BedDouble className="h-4 w-4 text-purple-700" /> Lembar Observasi, Auto-Billing Kandang &amp; Stok FEFO</div>
+                        <div className="text-purple-800">Kandang: <strong>{overviewData.booking.facilityName}</strong> {overviewData.booking.cageBilledThroughDate ? `(Sewa tertagih s/d ${overviewData.booking.cageBilledThroughDate})` : ''}</div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowCalculators((prev) => !prev)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1 font-semibold ${showCalculators ? 'border-teal-700 bg-teal-700 text-white' : 'border-teal-300 bg-white text-teal-800 hover:bg-teal-50'}`}
+                        >
+                          <Calculator className="h-3.5 w-3.5" /> Kalkulator Infus/Kalori/Dosis
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDischargeModalTarget({
+                              bookingId: overviewData.booking.id,
+                              patientName: overviewData.booking.patientName || 'Pasien Rawat Inap',
+                              species: overviewData.booking.species,
+                              customerName: overviewData.booking.customerName,
+                              facilityName: overviewData.booking.facilityName,
+                              diagnosisText: overviewData.booking.diagnosisText,
+                              existingSummary: overviewData.dischargeSummary ?? null,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white hover:bg-emerald-800"
+                        >
+                          <FileCheck2 className="h-3.5 w-3.5" /> {overviewData.dischargeSummary ? 'Lihat Resume Pulang' : 'Paket Pulang & Resume'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.post(`/appointments/${overviewData.booking.id}/accrue-cage-charges`);
+                            await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                          }}
+                          className="rounded-lg bg-purple-700 px-3 py-1 font-semibold text-white hover:bg-purple-800"
+                        >
+                          + Tagihkan Sewa Kandang Hari Ini
+                        </button>
+                        <span className="rounded-full bg-white px-3 py-1 font-bold text-purple-900 border border-purple-200">
+                          Selesai: {(overviewData.inpatientLogs ?? []).filter((l) => l.taskStatus === 'DONE').length} / {(overviewData.inpatientLogs ?? []).length}
+                        </span>
+                      </div>
+                    </div>
+
+                    {showCalculators && (
+                      <InpatientCalculatorsPanel
+                        patientName={overviewData.booking.patientName}
+                        species={overviewData.booking.species}
+                        initialWeightKg={overviewData.vitals[0]?.weightKg ?? null}
+                        onApplyToTask={(payload) => {
+                          setObsForm((prev) => ({
+                            ...prev,
+                            category: payload.category,
+                            instruction: payload.instruction,
+                            dosageNotes: payload.dosageNotes,
+                          }));
+                          setStandingForm((prev) => ({
+                            ...prev,
+                            category: payload.category,
+                            instruction: payload.instruction,
+                            dosageNotes: payload.dosageNotes,
+                            intervalHours: String(payload.intervalHours ?? 12),
+                          }));
+                        }}
+                      />
+                    )}
+
+                    {/* RUNNING BILL VS DEPOSIT & PLAFON ESTIMASI ALERT */}
+                    {overviewData.depositAlert && (
+                      <div className={`rounded-xl border p-3.5 space-y-2.5 ${overviewData.depositAlert.alertLevel !== 'SAFE' ? 'border-rose-300 bg-rose-50/80 text-rose-950' : 'border-emerald-200 bg-emerald-50/60 text-emerald-950'}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-bold text-sm flex items-center gap-1.5">
+                            <Wallet className="h-4 w-4" />
+                            Tagihan Berjalan: Rp {overviewData.depositAlert.runningBill.toLocaleString('id-ID')} • Deposit: Rp {overviewData.depositAlert.depositBalance.toLocaleString('id-ID')}
+                            {overviewData.depositAlert.estimatedCostCeiling ? ` • Plafon: Rp ${overviewData.depositAlert.estimatedCostCeiling.toLocaleString('id-ID')}` : ''}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button type="button" onClick={() => setDepositModalOpen(true)} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">+ Top-Up Deposit</button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.post('/messages/threads', {
+                                  category: 'CUSTOMER',
+                                  customerId: overviewData.booking.customerId,
+                                  channel: 'WHATSAPP',
+                                  subject: `Update Biaya Rawat Inap ${overviewData.booking.patientName || ''}`,
+                                  bodyText: `Halo ${overviewData.booking.customerName}, tagihan berjalan rawat inap ${overviewData.booking.patientName || 'pasien'} saat ini Rp ${overviewData.depositAlert?.runningBill.toLocaleString('id-ID')} dengan deposit Rp ${overviewData.depositAlert?.depositBalance.toLocaleString('id-ID')}. Mohon konfirmasi/top-up deposit bila diperlukan.`,
+                                });
+                                await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                              }}
+                              className="rounded-lg border border-slate-700 bg-white px-3 py-1 font-semibold text-slate-800"
+                            >
+                              Kirim Info Biaya via WA
+                            </button>
+                          </div>
+                        </div>
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            await api.put(`/appointments/${overviewData.booking.id}/overview`, {
+                              inpatientAlertFlags: alertFlagsInput || null,
+                              estimatedCostCeiling: costCeilingInput ? Number(costCeilingInput) : null,
+                            });
+                            await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                          }}
+                          className="grid grid-cols-1 gap-2 sm:grid-cols-3 pt-1"
+                        >
+                          <input placeholder="Tag Alert (mis. INFECTIOUS,CRITICAL,OXYGEN)" value={alertFlagsInput} onChange={(e) => setAlertFlagsInput(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5 text-slate-800" />
+                          <input type="number" min={0} placeholder="Plafon Estimasi Biaya (Rp)" value={costCeilingInput} onChange={(e) => setCostCeilingInput(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5 text-slate-800 tabular-nums" />
+                          <button type="submit" className="rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-white">Simpan Alert &amp; Plafon Biaya</button>
+                        </form>
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        await api.post(`/appointments/${overviewData.booking.id}/inpatient-logs`, {
+                          ...obsForm,
+                          temperatureC: obsForm.temperatureC ? Number(obsForm.temperatureC) : null,
+                          weightKg: obsForm.weightKg ? Number(obsForm.weightKg) : null,
+                          billableKind: obsForm.billableKind || null,
+                          productId: obsForm.billableKind === 'PRODUCT' ? (obsForm.productId || products[0]?.id || null) : null,
+                          serviceId: obsForm.billableKind === 'SERVICE' ? (obsForm.serviceId || services[0]?.id || null) : null,
+                          billableQty: Number(obsForm.billableQty || 1),
+                          autoBillOnDone: obsForm.autoBillOnDone,
+                        });
+                        setObsForm({ ...obsForm, instruction: '', dosageNotes: '', temperatureC: '', weightKg: '', eliminationNotes: '', billableKind: '' });
+                        await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                      }}
+                      className="rounded-xl border p-4 space-y-2.5"
+                    >
+                      <h3 className="font-bold text-sm">+ Tambah Tugas Perawatan / Obat (Korelasi Stok &amp; Tagihan Otomatis)</h3>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <select value={obsForm.category} onChange={(e) => setObsForm({ ...obsForm, category: e.target.value as typeof obsForm.category })} className="rounded-lg border px-2.5 py-1.5">
+                          <option value="MEDICATION">Pemberian Obat / Injeksi</option>
+                          <option value="FLUID_THERAPY">Terapi Cairan / Infus</option>
+                          <option value="FEEDING">Pemberian Pakan / Nutrisi</option>
+                          <option value="VITALS">Cek Suhu &amp; Berat Badan</option>
+                          <option value="NURSING">Perawatan Kandang / Luka</option>
+                        </select>
+                        <input required placeholder="Instruksi tindakan / nama obat *" value={obsForm.instruction} onChange={(e) => setObsForm({ ...obsForm, instruction: e.target.value })} className="sm:col-span-2 rounded-lg border px-2.5 py-1.5" />
+                        <input placeholder="Dosis / kecepatan infus" value={obsForm.dosageNotes} onChange={(e) => setObsForm({ ...obsForm, dosageNotes: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
+                        <input type="number" step="0.1" placeholder="Suhu (°C)" value={obsForm.temperatureC} onChange={(e) => setObsForm({ ...obsForm, temperatureC: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
+                        <input type="number" step="0.01" placeholder="Berat (kg)" value={obsForm.weightKg} onChange={(e) => setObsForm({ ...obsForm, weightKg: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
+                        <select value={obsForm.appetiteStatus} onChange={(e) => setObsForm({ ...obsForm, appetiteStatus: e.target.value as typeof obsForm.appetiteStatus })} className="rounded-lg border px-2.5 py-1.5">
+                          <option value="NORMAL">Nafsu Makan: Normal</option>
+                          <option value="LOW">Nafsu Makan: Menurun</option>
+                          <option value="ASSISTED">Suap / Force Feed</option>
+                          <option value="NONE">Tidak Mau Makan</option>
+                        </select>
+                        <input placeholder="Urin / Feses (mis. Normal / Diare)" value={obsForm.eliminationNotes} onChange={(e) => setObsForm({ ...obsForm, eliminationNotes: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
+                        <select value={obsForm.taskStatus} onChange={(e) => setObsForm({ ...obsForm, taskStatus: e.target.value as typeof obsForm.taskStatus })} className="rounded-lg border px-2.5 py-1.5">
+                          <option value="PENDING">Status: Jadwalkan (PENDING)</option>
+                          <option value="DONE">Status: Sudah Dikerjakan (DONE)</option>
+                        </select>
+                        <select value={obsForm.billableKind} onChange={(e) => setObsForm({ ...obsForm, billableKind: e.target.value as typeof obsForm.billableKind })} className="rounded-lg border bg-teal-50/50 px-2.5 py-1.5 font-semibold">
+                          <option value="">Tanpa Item Tagihan / Stok</option>
+                          <option value="PRODUCT">Tautkan Produk/Obat (Auto-Tagih &amp; Potong Stok FEFO)</option>
+                          <option value="SERVICE">Tautkan Tindakan Servis (Auto-Tagih)</option>
+                        </select>
+                        {obsForm.billableKind === 'PRODUCT' && (
+                          <select value={obsForm.productId || products[0]?.id} onChange={(e) => setObsForm({ ...obsForm, productId: e.target.value })} className="rounded-lg border px-2.5 py-1.5">
+                            {products.filter((p) => p.productType !== 'GROUP').map((p) => <option key={p.id} value={p.id}>{p.name} (Rp {p.sellPrice.toLocaleString('id-ID')})</option>)}
+                          </select>
+                        )}
+                        {obsForm.billableKind === 'SERVICE' && (
+                          <select value={obsForm.serviceId || services[0]?.id} onChange={(e) => setObsForm({ ...obsForm, serviceId: e.target.value })} className="rounded-lg border px-2.5 py-1.5">
+                            {services.map((s) => <option key={s.id} value={s.id}>{s.name} (Rp {s.basePrice.toLocaleString('id-ID')})</option>)}
+                          </select>
+                        )}
+                        {obsForm.billableKind !== '' && (
+                          <input type="number" min={0.1} step="0.1" value={obsForm.billableQty} onChange={(e) => setObsForm({ ...obsForm, billableQty: e.target.value })} placeholder="Qty Tagih/Stok" className="rounded-lg border px-2.5 py-1.5 tabular-nums" />
+                        )}
+                      </div>
+                      <button type="submit" className="rounded-lg bg-purple-700 px-4 py-1.5 font-semibold text-white">Simpan ke Lembar Observasi</button>
+                    </form>
+
+                    {(overviewData.inpatientLogs ?? []).some((l) => l.temperatureC !== null || l.weightKg !== null) && (
+                      <div className="rounded-xl border bg-slate-50/70 p-3.5 space-y-2">
+                        <div className="font-bold text-slate-800">Tren Tanda Vital Rawat Inap (Suhu &amp; Berat)</div>
+                        <div className="flex flex-wrap gap-2">
+                          {(overviewData.inpatientLogs ?? []).filter((l) => l.temperatureC !== null || l.weightKg !== null).map((pt) => (
+                            <div key={pt.id} className="rounded-lg border bg-white px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">{new Date(pt.scheduledAt).toLocaleString('id-ID')}</div>
+                              <div className="font-bold text-teal-800">
+                                {pt.temperatureC !== null ? `${pt.temperatureC}°C` : '-'} • {pt.weightKg !== null ? `${pt.weightKg} kg` : '-'}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      {(overviewData.inpatientLogs ?? []).map((lg) => (
+                        <div key={lg.id} className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3 ${lg.taskStatus === 'DONE' ? 'bg-emerald-50/40 border-emerald-200' : 'bg-white'}`}>
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-900">{lg.category}</span>
+                              <span className="font-bold text-sm">{lg.instruction}</span>
+                              {lg.dosageNotes && <span className="text-slate-500">({lg.dosageNotes})</span>}
+                              {(lg.productName || lg.serviceName) && (
+                                <span className="rounded bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-900">
+                                  {lg.productName || lg.serviceName} &times;{lg.billableQty ?? 1} {lg.billedCartItemId ? '• Sudah Masuk Tagihan & Stok' : '• Auto-Tagih Saat Selesai'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-slate-600">
+                              Jadwal: {new Date(lg.scheduledAt).toLocaleString('id-ID')}
+                              {lg.temperatureC !== null ? ` • Suhu: ${lg.temperatureC}°C` : ''}
+                              {lg.weightKg !== null ? ` • Berat: ${lg.weightKg} kg` : ''}
+                              {lg.appetiteStatus ? ` • Makan: ${lg.appetiteStatus}` : ''}
+                              {lg.eliminationNotes ? ` • Eliminasi: ${lg.eliminationNotes}` : ''}
+                            </div>
+                            {lg.completedByName && <div className="text-[11px] text-emerald-700 font-semibold">Pelaksana: {lg.completedByName}</div>}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {lg.taskStatus !== 'DONE' && (
+                              <button type="button" onClick={async () => { await api.patch(`/appointments/${overviewData.booking.id}/inpatient-logs/${lg.id}`, { taskStatus: 'DONE' }); await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false); }} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">
+                                Checklist Selesai
+                              </button>
+                            )}
+                            <StatusPill status={lg.taskStatus === 'DONE' ? 'ACTIVE' : 'PENDING'} customLabel={lg.taskStatus} />
+                            <button type="button" onClick={async () => { await api.delete(`/appointments/${overviewData.booking.id}/inpatient-logs/${lg.id}`); await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false); }} className="rounded p-1 text-rose-600 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5" /></button>
+                          </div>
+                        </div>
+                      ))}
+                      {(overviewData.inpatientLogs ?? []).length === 0 && (
+                        <div className="rounded-xl border border-dashed p-8 text-center text-slate-400">Belum ada jadwal observasi atau pemberian obat rawat inap.</div>
+                      )}
+                    </div>
+
+                    {(overviewData.cageTransfers?.length ?? 0) > 0 && (
+                      <div className="rounded-xl border bg-slate-50/70 p-3.5 space-y-1.5">
+                        <div className="font-bold text-slate-800">Riwayat Penempatan &amp; Pindah Kandang</div>
+                        {overviewData.cageTransfers?.map((ct) => (
+                          <div key={ct.id} className="flex items-center justify-between text-[11px] text-slate-600">
+                            <span>{ct.fromCageName ? `${ct.fromCageName} -> ` : 'Admisi -> '}<strong>{ct.toCageName} ({ct.toWardZone})</strong> • {ct.reason || '-'}</span>
+                            <span className="text-slate-400">{new Date(ct.transferredAt).toLocaleString('id-ID')}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* STANDING ORDERS / MAR JADWAL TERAPI BERULANG */}
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-sm text-indigo-950 flex items-center gap-1.5">
+                          <Sparkles className="h-4 w-4 text-indigo-700" /> Standing Orders / Jadwal Terapi Berulang (MAR) ({overviewData.standingOrders?.length ?? 0})
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowStandingForm((p) => !p)}
+                          className="rounded-lg bg-indigo-700 px-3 py-1 font-semibold text-white hover:bg-indigo-800"
+                        >
+                          {showStandingForm ? 'Tutup Form Jadwal' : '+ Buat Jadwal Terapi Berulang'}
+                        </button>
+                      </div>
+
+                      {showStandingForm && (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            await api.post(`/appointments/${overviewData.booking.id}/standing-orders`, {
+                              category: standingForm.category,
+                              instruction: standingForm.instruction,
+                              dosageNotes: standingForm.dosageNotes || null,
+                              intervalHours: Number(standingForm.intervalHours || 8),
+                              totalDoses: Number(standingForm.totalDoses || 3),
+                              billableKind: standingForm.billableKind || null,
+                              productId: standingForm.billableKind === 'PRODUCT' ? (standingForm.productId || products[0]?.id || null) : null,
+                              serviceId: standingForm.billableKind === 'SERVICE' ? (standingForm.serviceId || services[0]?.id || null) : null,
+                              billableQty: Number(standingForm.billableQty || 1),
+                            });
+                            setStandingForm({ ...standingForm, instruction: '', dosageNotes: '', billableKind: '' });
+                            setShowStandingForm(false);
+                            await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                          }}
+                          className="grid grid-cols-1 gap-2 rounded-xl border bg-white p-3 sm:grid-cols-4"
+                        >
+                          <select value={standingForm.category} onChange={(e) => setStandingForm({ ...standingForm, category: e.target.value as typeof standingForm.category })} className="rounded-lg border px-2.5 py-1.5">
+                            <option value="MEDICATION">Pemberian Obat / Injeksi</option>
+                            <option value="FLUID_THERAPY">Terapi Cairan / Infus</option>
+                            <option value="FEEDING">Pemberian Pakan</option>
+                            <option value="VITALS">Cek Vital Berkala</option>
+                            <option value="NURSING">Perawatan Luka / Kandang</option>
+                          </select>
+                          <input required placeholder="Nama obat / tindakan berulang *" value={standingForm.instruction} onChange={(e) => setStandingForm({ ...standingForm, instruction: e.target.value })} className="sm:col-span-2 rounded-lg border px-2.5 py-1.5" />
+                          <input placeholder="Dosis / aturan (q8h dll)" value={standingForm.dosageNotes} onChange={(e) => setStandingForm({ ...standingForm, dosageNotes: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
+                          <label className="flex items-center gap-1.5">
+                            Setiap (Jam)
+                            <input type="number" min={1} max={72} value={standingForm.intervalHours} onChange={(e) => setStandingForm({ ...standingForm, intervalHours: e.target.value })} className="w-20 rounded-lg border px-2 py-1 tabular-nums" />
+                          </label>
+                          <label className="flex items-center gap-1.5">
+                            Jumlah Dosis
+                            <input type="number" min={1} max={24} value={standingForm.totalDoses} onChange={(e) => setStandingForm({ ...standingForm, totalDoses: e.target.value })} className="w-20 rounded-lg border px-2 py-1 tabular-nums" />
+                          </label>
+                          <select value={standingForm.billableKind} onChange={(e) => setStandingForm({ ...standingForm, billableKind: e.target.value as typeof standingForm.billableKind })} className="rounded-lg border px-2 py-1">
+                            <option value="">Tanpa Auto-Tagih</option>
+                            <option value="PRODUCT">Auto-Tagih Produk (FEFO)</option>
+                            <option value="SERVICE">Auto-Tagih Servis</option>
+                          </select>
+                          {standingForm.billableKind === 'PRODUCT' && (
+                            <select value={standingForm.productId || products[0]?.id} onChange={(e) => setStandingForm({ ...standingForm, productId: e.target.value })} className="rounded-lg border px-2 py-1">
+                              {products.filter((p) => p.productType !== 'GROUP').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            </select>
+                          )}
+                          {standingForm.billableKind === 'SERVICE' && (
+                            <select value={standingForm.serviceId || services[0]?.id} onChange={(e) => setStandingForm({ ...standingForm, serviceId: e.target.value })} className="rounded-lg border px-2 py-1">
+                              {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </select>
+                          )}
+                          <div className="sm:col-span-4 flex justify-end">
+                            <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-1.5 font-semibold text-white">Generate Slot Jadwal MAR</button>
+                          </div>
+                        </form>
+                      )}
+
+                      <div className="space-y-1.5">
+                        {(overviewData.standingOrders ?? []).map((so) => (
+                          <div key={so.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2">
+                            <div>
+                              <span className="mr-1.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">{so.category}</span>
+                              <strong>{so.instruction}</strong> {so.dosageNotes ? `(${so.dosageNotes})` : ''} • Setiap {so.intervalHours} jam • Progres: {so.doneCount}/{so.totalLogCount} dosis
+                              {(so.productName || so.serviceName) && <span className="ml-1.5 text-teal-700 font-semibold">[Auto: {so.productName || so.serviceName}]</span>}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <StatusPill status={so.status === 'ACTIVE' ? 'ACTIVE' : 'PENDING'} customLabel={so.status} />
+                              {so.status === 'ACTIVE' && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.post(`/appointments/${overviewData.booking.id}/standing-orders/${so.id}/stop`, {});
+                                    await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                                  }}
+                                  className="rounded-lg border border-rose-300 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                >
+                                  Hentikan Jadwal
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        {(overviewData.standingOrders?.length ?? 0) === 0 && (
+                          <div className="text-slate-500">Belum ada Standing Order berulang. Klik &ldquo;+ Buat Jadwal Terapi Berulang&rdquo; untuk membuat slot MAR otomatis.</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* OPERAN SHIFT SBAR + LAPORAN HARIAN PEMILIK WA 1-KLIK */}
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div className="rounded-xl border p-4 space-y-3">
+                        <h3 className="font-bold text-sm text-slate-900">Operan Shift Klinis (SBAR)</h3>
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            await api.post(`/appointments/${overviewData.booking.id}/shift-handovers`, handoverForm);
+                            setHandoverForm({ ...handoverForm, situation: '', background: '', assessment: '', recommendation: '' });
+                            await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                          }}
+                          className="space-y-2"
+                        >
+                          <select value={handoverForm.shiftName} onChange={(e) => setHandoverForm({ ...handoverForm, shiftName: e.target.value as typeof handoverForm.shiftName })} className="w-full rounded-lg border px-2.5 py-1.5 font-semibold">
+                            <option value="PAGI">Shift Pagi</option>
+                            <option value="SIANG">Shift Siang</option>
+                            <option value="MALAM">Shift Malam</option>
+                          </select>
+                          <input required placeholder="S — Situasi terkini pasien *" value={handoverForm.situation} onChange={(e) => setHandoverForm({ ...handoverForm, situation: e.target.value })} className="w-full rounded-lg border px-2.5 py-1.5" />
+                          <input placeholder="B — Riwayat / latar belakang" value={handoverForm.background} onChange={(e) => setHandoverForm({ ...handoverForm, background: e.target.value })} className="w-full rounded-lg border px-2.5 py-1.5" />
+                          <input placeholder="A — Asesmen dokter / perawat" value={handoverForm.assessment} onChange={(e) => setHandoverForm({ ...handoverForm, assessment: e.target.value })} className="w-full rounded-lg border px-2.5 py-1.5" />
+                          <textarea required rows={2} placeholder="R — Rekomendasi / fokus untuk shift berikutnya *" value={handoverForm.recommendation} onChange={(e) => setHandoverForm({ ...handoverForm, recommendation: e.target.value })} className="w-full rounded-lg border px-2.5 py-1.5" />
+                          <button type="submit" className="w-full rounded-lg bg-slate-800 py-1.5 font-semibold text-white">Simpan Catatan Operan Shift</button>
+                        </form>
+                        <div className="space-y-2 max-h-56 overflow-y-auto">
+                          {(overviewData.shiftHandovers ?? []).map((sh) => (
+                            <div key={sh.id} className="rounded-lg border bg-slate-50 p-2.5 space-y-1">
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-slate-900">Shift {sh.shiftName} ({sh.handoverDate})</span>
+                                {sh.acknowledgedByName ? (
+                                  <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                    <CheckCircle2 className="h-3 w-3" /> Diterima: {sh.acknowledgedByName}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.post(`/appointments/${overviewData.booking.id}/shift-handovers/${sh.id}/ack`, {});
+                                      await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                                    }}
+                                    className="rounded bg-teal-700 px-2 py-0.5 text-[10px] font-semibold text-white"
+                                  >
+                                    Konfirmasi Terima Shift
+                                  </button>
+                                )}
+                              </div>
+                              <div><strong>S:</strong> {sh.situation}</div>
+                              {sh.assessment && <div><strong>A:</strong> {sh.assessment}</div>}
+                              <div><strong>R:</strong> {sh.recommendation}</div>
+                              <div className="text-[10px] text-slate-400">Oleh: {sh.outgoingStaffName || 'Staf'}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/20 p-4 space-y-3">
+                        <h3 className="font-bold text-sm text-emerald-950 flex items-center gap-1.5">
+                          <MessageSquareHeart className="h-4 w-4 text-emerald-700" /> Laporan Harian Pemilik &amp; Kirim WA 1-Klik
+                        </h3>
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (dailyPhotoFile) {
+                              const fd = new FormData();
+                              fd.append('reportPeriod', dailyForm.reportPeriod);
+                              fd.append('moodStatus', dailyForm.moodStatus);
+                              fd.append('appetiteStatus', dailyForm.appetiteStatus);
+                              if (dailyForm.temperatureC) fd.append('temperatureC', dailyForm.temperatureC);
+                              if (dailyForm.weightKg) fd.append('weightKg', dailyForm.weightKg);
+                              fd.append('summaryText', dailyForm.summaryText);
+                              fd.append('sendWhatsApp', dailyForm.sendWhatsApp ? '1' : '0');
+                              fd.append('includeRunningBill', dailyForm.includeRunningBill ? '1' : '0');
+                              fd.append('photo', dailyPhotoFile);
+                              await api.upload(`/appointments/${overviewData.booking.id}/daily-reports`, fd);
+                            } else {
+                              await api.post(`/appointments/${overviewData.booking.id}/daily-reports`, {
+                                reportPeriod: dailyForm.reportPeriod,
+                                moodStatus: dailyForm.moodStatus,
+                                appetiteStatus: dailyForm.appetiteStatus,
+                                temperatureC: dailyForm.temperatureC ? Number(dailyForm.temperatureC) : null,
+                                weightKg: dailyForm.weightKg ? Number(dailyForm.weightKg) : null,
+                                summaryText: dailyForm.summaryText,
+                                sendWhatsApp: dailyForm.sendWhatsApp,
+                                includeRunningBill: dailyForm.includeRunningBill,
+                              });
+                            }
+                            setDailyForm({ ...dailyForm, summaryText: '', temperatureC: '', weightKg: '' });
+                            setDailyPhotoFile(null);
+                            await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                          }}
+                          className="space-y-2"
+                        >
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <select value={dailyForm.reportPeriod} onChange={(e) => setDailyForm({ ...dailyForm, reportPeriod: e.target.value as 'PAGI' | 'SORE' | 'MALAM' })} className="rounded-lg border bg-white px-2 py-1.5">
+                              <option value="PAGI">Laporan Pagi</option>
+                              <option value="SORE">Laporan Sore</option>
+                              <option value="MALAM">Laporan Malam</option>
+                            </select>
+                            <select value={dailyForm.moodStatus} onChange={(e) => setDailyForm({ ...dailyForm, moodStatus: e.target.value as typeof dailyForm.moodStatus })} className="rounded-lg border bg-white px-2 py-1.5">
+                              <option value="AKTIF">Mood: Aktif</option>
+                              <option value="STABIL">Mood: Stabil</option>
+                              <option value="LEMAS">Mood: Lemas</option>
+                              <option value="KRITIS">Mood: Kritis</option>
+                            </select>
+                            <select value={dailyForm.appetiteStatus} onChange={(e) => setDailyForm({ ...dailyForm, appetiteStatus: e.target.value as typeof dailyForm.appetiteStatus })} className="rounded-lg border bg-white px-2 py-1.5">
+                              <option value="NORMAL">Makan: Lahap</option>
+                              <option value="LOW">Makan: Menurun</option>
+                              <option value="ASSISTED">Makan: Disuap</option>
+                              <option value="NONE">Tidak Makan</option>
+                            </select>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input type="number" step="0.1" placeholder="Suhu °C" value={dailyForm.temperatureC} onChange={(e) => setDailyForm({ ...dailyForm, temperatureC: e.target.value })} className="rounded-lg border bg-white px-2 py-1.5" />
+                            <input type="number" step="0.01" placeholder="Berat kg" value={dailyForm.weightKg} onChange={(e) => setDailyForm({ ...dailyForm, weightKg: e.target.value })} className="rounded-lg border bg-white px-2 py-1.5" />
+                          </div>
+                          <textarea required rows={2} placeholder="Ringkasan kondisi untuk pemilik hewan *" value={dailyForm.summaryText} onChange={(e) => setDailyForm({ ...dailyForm, summaryText: e.target.value })} className="w-full rounded-lg border bg-white px-2.5 py-1.5" />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <input type="file" accept="image/*" onChange={(e) => setDailyPhotoFile(e.target.files?.[0] ?? null)} className="text-[11px] file:mr-2 file:rounded file:border-0 file:bg-emerald-100 file:px-2 file:py-1 file:font-semibold file:text-emerald-800" />
+                            <label className="inline-flex items-center gap-1"><input type="checkbox" checked={dailyForm.sendWhatsApp} onChange={(e) => setDailyForm({ ...dailyForm, sendWhatsApp: e.target.checked })} /> Kirim WA</label>
+                            <label className="inline-flex items-center gap-1"><input type="checkbox" checked={dailyForm.includeRunningBill} onChange={(e) => setDailyForm({ ...dailyForm, includeRunningBill: e.target.checked })} /> Lampirkan Tagihan</label>
+                          </div>
+                          <button type="submit" className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 py-1.5 font-semibold text-white hover:bg-emerald-800">
+                            <Send className="h-3.5 w-3.5" /> Simpan &amp; Kirim Update ke Pemilik (Portal + WA)
+                          </button>
+                        </form>
+                        <div className="space-y-2 max-h-56 overflow-y-auto">
+                          {(overviewData.dailyReports ?? []).map((dr) => (
+                            <div key={dr.id} className="rounded-lg border bg-white p-2.5 flex gap-2.5 items-start">
+                              {dr.photoUrl && <img src={dr.photoUrl} alt="Update Pasien" className="h-12 w-12 rounded object-cover border shrink-0" />}
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex flex-wrap items-center justify-between gap-1">
+                                  <span className="font-bold text-emerald-900">{dr.reportDate} ({dr.reportPeriod})</span>
+                                  {dr.sentViaWhatsapp && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">Terkirim WA</span>}
+                                </div>
+                                <div className="text-[11px] text-slate-500">Mood: {dr.moodStatus} • Makan: {dr.appetiteStatus}</div>
+                                <p className="text-slate-800">{dr.summaryText}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {ovTab === 'letters' && (
                   <div className="space-y-4 text-xs">
                     <form onSubmit={async (e) => { e.preventDefault(); await api.post(`/appointments/${overviewData.booking.id}/letters`, letterForm); await openBookingOverview(overviewData.booking.id); }} className="rounded-xl border p-4 space-y-2.5">
@@ -1167,8 +2011,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         </div>
                         <div className="flex items-center justify-between"><span className="font-bold text-sm">{lt.title}</span><span className={`rounded-full px-2 py-0.5 font-semibold ${lt.is_signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>{lt.is_signed ? `Ditandatangani: ${lt.signed_by_name}` : 'Belum Ditandatangani'}</span></div>
                         <p className="text-slate-700">{lt.body}</p>
+                        {lt.signature_data_url && (
+                          <div className="inline-block rounded-xl border bg-slate-50 p-2.5">
+                            <div className="text-[10px] font-semibold text-slate-500">Tanda Tangan Digital Pemilik / Wali:</div>
+                            <img src={lt.signature_data_url} alt={`Tanda tangan ${lt.signed_by_name || ''}`} className="mt-1 h-16 object-contain bg-white rounded border" />
+                            <div className="mt-1 text-[11px] font-bold text-slate-800">{lt.signed_by_name}</div>
+                          </div>
+                        )}
                         <div className="flex flex-wrap gap-2">
-                          {!lt.is_signed && <button type="button" onClick={async () => { await api.post(`/appointments/${overviewData.booking.id}/letters/${lt.id}/sign`, { signedByName: overviewData.clientContext.customerName }); await openBookingOverview(overviewData.booking.id); }} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">Tandatangani Sekarang</button>}
+                          {!lt.is_signed && <button type="button" onClick={() => setSigningLetter({ id: lt.id, title: lt.title })} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">Tandatangani Kanvas Digital</button>}
                           <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"><Printer className="h-3 w-3" /> Cetak Surat</button>
                         </div>
                       </div>
@@ -1232,10 +2083,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <div className="font-bold text-sm text-teal-800">{overviewData.clientContext.customerName}</div>
                   <div className="text-slate-600">Tel: {overviewData.clientContext.phone} • {overviewData.clientContext.email}</div>
                   {overviewData.clientContext.activePet && (
-                    <div className="mt-2 rounded-lg bg-white p-3 border space-y-1">
+                    <div className="mt-2 rounded-lg bg-white p-3 border space-y-1.5">
                       <div className="font-bold text-slate-900">{overviewData.clientContext.activePet.name} <span className="font-mono text-[10px] text-slate-500">({overviewData.clientContext.activePet.code})</span></div>
                       <div className="text-slate-600">{overviewData.clientContext.activePet.species || '-'} • {overviewData.clientContext.activePet.breed || '-'} • {overviewData.clientContext.activePet.gender || '-'}</div>
                       {overviewData.clientContext.activePet.allergies && <div className="text-rose-700 font-semibold">Alergi: {overviewData.clientContext.activePet.allergies}</div>}
+                      <button
+                        type="button"
+                        onClick={() => setHealthBookOpen(true)}
+                        className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                      >
+                        <Syringe className="h-3.5 w-3.5" /> Buku Vaksin ({overviewData.vaccinations?.length ?? 0}) &amp; Lab ({overviewData.medicalAttachments?.length ?? 0})
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1297,6 +2155,161 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </div>
             <div className="flex justify-end gap-2"><button type="button" onClick={() => setRxLabelModalOpen(false)} className="rounded-lg border px-3 py-1.5">Tutup</button><button type="button" onClick={() => window.print()} className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white"><Printer className="inline h-3.5 w-3.5 mr-1" /> Cetak</button></div>
           </div>
+        </div>
+      )}
+
+      {signingLetter && overviewData && (
+        <SignaturePadModal
+          title={signingLetter.title}
+          defaultSignerName={overviewData.clientContext.customerName}
+          onClose={() => setSigningLetter(null)}
+          onConfirm={async ({ signedByName, signatureDataUrl }) => {
+            await api.post(`/appointments/${overviewData.booking.id}/letters/${signingLetter.id}/sign`, {
+              signedByName,
+              signatureDataUrl,
+            });
+            await openBookingOverview(overviewData.booking.id, 'letters', false);
+          }}
+        />
+      )}
+
+      {healthBookOpen && overviewData?.clientContext.activePet && (
+        <PatientHealthBookModal
+          subAccountId={overviewData.clientContext.activePet.id}
+          patientName={overviewData.clientContext.activePet.name}
+          ownerName={overviewData.clientContext.customerName}
+          species={overviewData.clientContext.activePet.species}
+          breed={overviewData.clientContext.activePet.breed}
+          appointmentId={overviewData.booking.id}
+          clinicBranding={clinicBranding}
+          liveConnected={liveConnected}
+          onClose={() => setHealthBookOpen(false)}
+          onUpdated={() => openBookingOverview(overviewData.booking.id, ovTab, false)}
+        />
+      )}
+
+      {dischargeModalTarget && (
+        <InpatientDischargeModal
+          bookingId={dischargeModalTarget.bookingId}
+          patientName={dischargeModalTarget.patientName}
+          species={dischargeModalTarget.species}
+          customerName={dischargeModalTarget.customerName}
+          facilityName={dischargeModalTarget.facilityName}
+          diagnosisText={dischargeModalTarget.diagnosisText}
+          clinicBranding={clinicBranding}
+          products={products}
+          existingSummary={dischargeModalTarget.existingSummary}
+          onClose={() => setDischargeModalTarget(null)}
+          onCompleted={async () => {
+            await loadPatientQueue();
+            if (overviewData?.booking.id === dischargeModalTarget.bookingId) {
+              await openBookingOverview(dischargeModalTarget.bookingId, 'inpatientSheet', false);
+            }
+            if (onRefresh) await onRefresh();
+          }}
+        />
+      )}
+
+      {vitalModalState && overviewData && (
+        <VitalTrendAndBulkModal
+          bookingId={overviewData.booking.id}
+          patientName={overviewData.booking.patientName || overviewData.booking.customerName}
+          vitals={overviewData.vitals}
+          metrics={overviewData.vitalComparison.map((v) => ({ key: v.key, title: v.title, unit: v.unit }))}
+          initialMode={vitalModalState.mode}
+          initialMetricKey={vitalModalState.metricKey}
+          onClose={() => setVitalModalState(null)}
+          onSaved={async () => {
+            await openBookingOverview(overviewData.booking.id, ovTab, false);
+          }}
+        />
+      )}
+
+      {rxSlipItems && overviewData && (
+        <RxSlipModal
+          bookingId={overviewData.booking.id}
+          locationName={overviewData.booking.locationName}
+          customerName={overviewData.booking.customerName}
+          patientName={overviewData.booking.patientName || 'Pasien'}
+          species={overviewData.booking.species}
+          doctorName={overviewData.booking.leadDoctorName}
+          diagnosisText={overviewData.booking.diagnosisText}
+          items={rxSlipItems}
+          clinicBranding={clinicBranding}
+          onClose={() => setRxSlipItems(null)}
+        />
+      )}
+
+      {editBookingSeed && (
+        <EditBookingModal
+          seed={editBookingSeed}
+          locations={locations}
+          customers={customers}
+          services={services}
+          staffList={staffList}
+          facilities={facilities}
+          liveConnected={liveConnected}
+          onFallbackOfflineUpdate={onUpdateAppointment}
+          onClose={() => setEditBookingSeed(null)}
+          onSaved={async () => {
+            await loadPatientQueue();
+            if (overviewData?.booking.id === editBookingSeed.id) {
+              await openBookingOverview(editBookingSeed.id, ovTab, false);
+            }
+            if (onRefresh) await onRefresh();
+          }}
+        />
+      )}
+
+      {switchSubModalOpen && overviewData && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!switchSubAgree) return;
+              await api.post(`/appointments/${overviewData.booking.id}/switch-patient`, {
+                subAccountId: switchSubTargetId || null,
+              });
+              setSwitchSubModalOpen(false);
+              await loadPatientQueue();
+              await openBookingOverview(overviewData.booking.id, ovTab, false);
+              if (onRefresh) await onRefresh();
+            }}
+            className="w-full max-w-md space-y-3 rounded-2xl border bg-white p-6 text-xs shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b pb-2.5">
+              <h3 className="text-base font-bold text-slate-900">Ubah Sub Akun (Pasien Booking)</h3>
+              <button type="button" onClick={() => setSwitchSubModalOpen(false)}><X className="h-4 w-4" /></button>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 space-y-1">
+              <div className="font-bold">Perhatian sebelum mengubah Sub Akun:</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                <li>Catatan klinis, rekaman tanda vital, dan riwayat booking ini akan ditautkan ke hewan baru yang dipilih.</li>
+                <li>Anda dapat memilih &ldquo;Tidak ada (Lepaskan)&rdquo; untuk melepaskan keterkaitan hewan.</li>
+              </ul>
+            </div>
+            <div>
+              <div className="font-semibold text-slate-500">Sub Akun Saat Ini:</div>
+              <div className="mt-1 rounded-xl border bg-slate-100 px-3 py-2 font-semibold text-slate-700">{overviewData.booking.patientName || 'Tidak ada'}</div>
+            </div>
+            <label className="block font-semibold text-slate-800">
+              Pilih Sub Akun Baru *
+              <select value={switchSubTargetId} onChange={(e) => setSwitchSubTargetId(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 font-normal">
+                <option value="">Tidak ada (Lepaskan Sub Akun)</option>
+                {overviewData.clientContext.subAccounts.map((sa) => (
+                  <option key={sa.id} value={sa.id}>{sa.name}{sa.species ? ` (${sa.species})` : ''}</option>
+                ))}
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-700">
+              <input type="checkbox" required checked={switchSubAgree} onChange={(e) => setSwitchSubAgree(e.target.checked)} />
+              Saya setuju ingin mengubah sub akun untuk booking ini.
+            </label>
+            <div className="flex justify-end gap-2 border-t pt-3">
+              <button type="button" onClick={() => setSwitchSubModalOpen(false)} className="rounded-xl border px-4 py-1.5 font-semibold">Batal</button>
+              <button type="submit" disabled={!switchSubAgree} className="rounded-xl bg-teal-700 px-4 py-1.5 font-semibold text-white disabled:opacity-50">Ubah Sub Akun</button>
+            </div>
+          </form>
         </div>
       )}
     </div>
