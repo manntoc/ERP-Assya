@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { BellPlus, CalendarClock, Camera, Check, ClipboardCheck, ExternalLink, FileScan, GitMerge, KeyRound, ListChecks, PawPrint, Pencil, Plus, ReceiptText, Syringe, Trash2, UserCheck, Users, Wallet, X } from 'lucide-react';
+import { BellPlus, CalendarClock, Camera, Check, ClipboardCheck, Copy, ExternalLink, FileScan, GitMerge, KeyRound, ListChecks, PawPrint, Pencil, Plus, Printer, QrCode, ReceiptText, Syringe, Trash2, UserCheck, Users, Wallet, X } from 'lucide-react';
 import type { AppointmentItem, ClinicBranding, CustomerItem, LocationItem, SalesInvoiceItem } from '../types/erp';
 import { KrelosesToolbar, exportRowsToCsv } from '../components/KrelosesToolbar';
 import { MergeCustomersModal } from '../components/MergeCustomersModal';
 import { PatientHealthBookModal } from '../components/PatientHealthBookModal';
+import { QrCodePreview } from '../components/QrCodePreview';
 import { ScanCardOcrModal } from '../components/ScanCardOcrModal';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
@@ -36,7 +37,18 @@ interface SelfRegSubmission {
   id: string;
   status: string;
   matchedCustomerId: string | null;
-  payload: { firstName?: string; lastName?: string; phone?: string; email?: string; petName?: string; species?: string };
+  payload: {
+    firstName?: string;
+    lastName?: string;
+    phone?: string;
+    email?: string;
+    petName?: string;
+    species?: string;
+    isPetHotelIntake?: boolean;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    pets?: Array<{ name?: string; species?: string; vaccineStatus?: string }>;
+  };
   createdAt: string;
 }
 
@@ -137,6 +149,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const loadSelfReg = async () => {
     if (!liveConnected) return;
     const data = await api.get<{
+      defaultSlug?: string;
       config: { locationId: string | null; publicSlug: string; requireApproval: boolean; isEnabled: boolean } | null;
       submissions: SelfRegSubmission[];
     }>('/self-registrations');
@@ -145,6 +158,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       setSelfLocId(data.config.locationId ?? locations[0]?.id ?? '');
       setSelfRequireApproval(data.config.requireApproval);
       setSelfEnabled(data.config.isEnabled);
+    } else if (data.defaultSlug) {
+      setSelfSlug(data.defaultSlug);
     }
     setSelfSubs(data.submissions);
   };
@@ -418,6 +433,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3"><div className="flex items-center gap-1.5 text-xs text-slate-500"><UserCheck className="h-3.5 w-3.5 text-blue-600" /> Segmen</div><div className="mt-1 text-base font-bold">{selected.reportingSegment}</div></div>
               </div>
+              {(selected.emergencyContactName || selected.emergencyContactPhone) && (
+                <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-950">
+                  <strong>Kontak Darurat:</strong> {selected.emergencyContactName || '-'} {selected.emergencyContactPhone ? `(${selected.emergencyContactPhone})` : ''}
+                </div>
+              )}
               <div className="mt-5">
                 <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase text-slate-500"><PawPrint className="h-3.5 w-3.5 text-teal-600" /> Sub-Akun / Pasien ({selected.subAccounts.length})</h3>
                 <div className="space-y-2">
@@ -435,6 +455,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                           <div className="font-semibold text-sm">{sub.name} <span className="tabular-nums text-[11px] font-normal text-slate-500">({sub.subAccountCode})</span></div>
                           <div className="text-xs text-slate-600">{sub.species ?? sub.subjectKind}{sub.breed ? ` • ${sub.breed}` : ''}</div>
                           {sub.satusehatIhsId && <div className="text-[11px] font-semibold text-emerald-700 tabular-nums">IHS: {sub.satusehatIhsId}</div>}
+                          {(sub.vaccineStatus || sub.dewormedStatus || sub.dietHabit || sub.temperament || sub.allergies) && (
+                            <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
+                              {sub.vaccineStatus && <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800">Vaksin: {sub.vaccineStatus}</span>}
+                              {sub.dewormedStatus && <span className="rounded bg-sky-50 px-1.5 py-0.5 font-semibold text-sky-800">Obat Cacing: {sub.dewormedStatus}</span>}
+                              {sub.temperament && <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-800">Sifat: {sub.temperament}</span>}
+                              {sub.dietHabit && <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">Pakan: {sub.dietHabit}</span>}
+                              {sub.allergies && <span className="rounded bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700">Alergi/Info: {sub.allergies}</span>}
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-1">
@@ -667,8 +696,64 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         </div>
       )}
 
-      {custPageTab === 'selfReg' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {custPageTab === 'selfReg' && (() => {
+        const publicRegisterUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/#/Daftar/${selfSlug || 'assya-clinic'}`;
+        return (
+        <div className="space-y-6">
+          {/* POSTER QR CODE REGISTRASI MEJA RESEPSIONIS */}
+          <div className="rounded-2xl border bg-white p-5 sm:p-6 shadow-xs" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="flex flex-col items-center gap-6 md:flex-row md:items-start md:justify-between">
+              <div className="space-y-3 text-center md:text-left">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
+                  <QrCode className="h-3.5 w-3.5" /> Poster QR Meja Resepsionis
+                </div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Pasien Baru? Scan QR Ini Untuk Isi Data Lewat HP
+                </h2>
+                <p className="max-w-xl text-xs text-slate-600">
+                  Pemilik hewan dapat mengisi profil, PIN Portal, kontak darurat, <strong>lebih dari 1 hewan sekaligus</strong>, serta formulir syarat <strong>Pet Hotel / Boarding</strong> tanpa antre. Dilengkapi deteksi anti-duplikat nomor WhatsApp.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 md:justify-start print:hidden">
+                  <a
+                    href={`#/Daftar/${selfSlug || 'assya-clinic'}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Buka Halaman Pendaftaran
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void navigator.clipboard?.writeText(publicRegisterUrl)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> Salin Link Daftar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-teal-700 px-3.5 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50"
+                  >
+                    <Printer className="h-3.5 w-3.5" /> Cetak Poster QR
+                  </button>
+                </div>
+                <div className="rounded-lg bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-slate-600 break-all">
+                  {publicRegisterUrl}
+                </div>
+              </div>
+              <div className="shrink-0 rounded-2xl border bg-slate-50/80 p-4 text-center">
+                <QrCodePreview
+                  value={publicRegisterUrl}
+                  size={168}
+                  title="QR Registrasi Pasien Baru"
+                  downloadFileName={`qr-daftar-${selfSlug || 'assya-clinic'}.png`}
+                />
+                <div className="mt-1.5 text-[11px] font-bold text-slate-700">{clinicBranding?.clinicName || 'AssyaVetClinic'}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 print:hidden">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -700,7 +785,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             <div className="flex flex-col gap-2 pt-1">
               <button type="submit" className="w-full rounded-xl bg-teal-700 py-2 text-xs font-semibold text-white">Simpan Konfigurasi Portal</button>
               <button type="button" onClick={() => { setPortalResult(null); setPortalOpen(true); }} className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-700 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-50">
-                <ExternalLink className="h-3.5 w-3.5" /> Uji Formulir Portal Publik
+                <ExternalLink className="h-3.5 w-3.5" /> Uji Cepat (Modal Internal)
               </button>
             </div>
           </form>
@@ -717,8 +802,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     <td className="px-4 py-3">
                       <div className="font-semibold">{s.payload?.firstName} {s.payload?.lastName}</div>
                       <div className="text-xs text-slate-500">{s.payload?.phone} {s.payload?.email ? `• ${s.payload.email}` : ''}</div>
+                      {s.payload?.isPetHotelIntake && <span className="mt-1 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">Intake Pet Hotel</span>}
                     </td>
-                    <td className="px-4 py-3 text-xs">{s.payload?.petName ? `${s.payload.petName} (${s.payload.species || '-'})` : '-'}</td>
+                    <td className="px-4 py-3 text-xs">
+                      {s.payload?.pets && s.payload.pets.length > 0
+                        ? s.payload.pets.map((p, idx) => <div key={idx}>{p.name} ({p.species || '-'})</div>)
+                        : (s.payload?.petName ? `${s.payload.petName} (${s.payload.species || '-'})` : '-')}
+                    </td>
                     <td className="px-4 py-3"><StatusPill status={s.status} /></td>
                     <td className="px-4 py-3 text-right">
                       {s.status === 'PENDING' && (
@@ -734,8 +824,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               </tbody>
             </table>
           </div>
+          </div>
         </div>
-      )}
+        );
+      })()}
 
       {portalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

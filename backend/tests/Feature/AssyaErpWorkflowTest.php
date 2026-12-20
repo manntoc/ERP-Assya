@@ -1921,7 +1921,7 @@ class AssyaErpWorkflowTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$ownerToken}")
             ->getJson('/api/v1/clinic-branding')
             ->assertOk()
-            ->assertJsonPath('data.clinicName', 'Assya Veterinary & Clinic Group');
+            ->assertJsonPath('data.clinicName', 'AssyaVetClinic');
 
         $this->withHeader('Authorization', "Bearer {$ownerToken}")
             ->putJson('/api/v1/clinic-branding', [

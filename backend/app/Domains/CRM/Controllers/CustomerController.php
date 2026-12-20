@@ -2,13 +2,16 @@
 
 namespace App\Domains\CRM\Controllers;
 
+use App\Domains\CAL\Services\OutboundMessagingService;
 use App\Domains\CRM\Services\CustomerCardOcrService;
+use App\Domains\CRM\Services\CustomerLookupService;
 use App\Domains\IAM\Services\AuditLogger;
 use App\Domains\INT\Services\MediaStorageService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -82,6 +85,8 @@ class CustomerController extends Controller
                 'branchLocationId' => $c->branch_location_id,
                 'branchName' => $c->branch_name ?? '-',
                 'notes' => $c->notes,
+                'emergencyContactName' => $c->emergency_contact_name ?? null,
+                'emergencyContactPhone' => $c->emergency_contact_phone ?? null,
                 'phone' => $phone,
                 'email' => $email,
                 'address' => $cAddr ? [
@@ -108,6 +113,11 @@ class CustomerController extends Controller
                     'species' => $s->species,
                     'breed' => $s->breed,
                     'gender' => $s->gender,
+                    'allergies' => $s->allergies ?? null,
+                    'vaccineStatus' => $s->vaccine_status ?? null,
+                    'dewormedStatus' => $s->dewormed_status ?? null,
+                    'dietHabit' => $s->diet_habit ?? null,
+                    'temperament' => $s->temperament ?? null,
                     'satusehatIhsId' => $s->satusehat_ihs_id,
                     'photoUrl' => $s->photo_url,
                 ])->values(),
@@ -723,6 +733,7 @@ class CustomerController extends Controller
     public function selfRegistrations(Request $request): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
+        $tenant = DB::table('tenants')->where('id', $ctx['tenantId'])->first();
         $config = DB::table('self_registration_configs')->where('tenant_id', $ctx['tenantId'])->first();
         $submissions = DB::table('self_registration_submissions')
             ->where('tenant_id', $ctx['tenantId'])
@@ -741,6 +752,7 @@ class CustomerController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
+                'defaultSlug' => strtolower($config?->public_slug ?: ($tenant?->code ?: 'assya-clinic')),
                 'config' => $config ? [
                     'id' => $config->id,
                     'locationId' => $config->location_id,
@@ -782,52 +794,319 @@ class CustomerController extends Controller
         return response()->json(['success' => true, 'data' => ['id' => $id, 'publicSlug' => strtolower($validated['publicSlug'])]]);
     }
 
-    public function publicSelfRegisterShow(string $slug): JsonResponse
+    private function resolveSelfRegistrationConfig(string $slug): ?array
     {
-        $config = DB::table('self_registration_configs as src')
-            ->join('tenants as t', 't.id', '=', 'src.tenant_id')
-            ->leftJoin('locations as l', 'l.id', '=', 'src.location_id')
-            ->where('src.public_slug', strtolower($slug))
-            ->where('src.is_enabled', true)
-            ->select('src.public_slug', 'src.require_approval', 't.name as tenant_name', 'l.name as location_name')
+        $cleanSlug = strtolower(trim($slug));
+        $reg = DB::table('self_registration_configs')
+            ->where('public_slug', $cleanSlug)
             ->first();
 
-        if (! $config) {
+        if ($reg) {
+            if (! $reg->is_enabled) {
+                return null;
+            }
+            $tenant = DB::table('tenants')->where('id', $reg->tenant_id)->where('status', 'ACTIVE')->first();
+
+            return $tenant ? ['config' => $reg, 'tenant' => $tenant] : null;
+        }
+
+        $tenant = DB::table('tenants')
+            ->whereRaw('LOWER(code) = ?', [$cleanSlug])
+            ->where('status', 'ACTIVE')
+            ->first();
+        if (! $tenant) {
+            return null;
+        }
+
+        $existingDisabled = DB::table('self_registration_configs')
+            ->where('tenant_id', $tenant->id)
+            ->where('is_enabled', false)
+            ->exists();
+        if ($existingDisabled) {
+            return null;
+        }
+
+        $defaultLoc = DB::table('locations')
+            ->where('tenant_id', $tenant->id)
+            ->whereNull('deleted_at')
+            ->where('status', 'ACTIVE')
+            ->orderBy('created_at')
+            ->first();
+
+        $syntheticConfig = (object) [
+            'id' => null,
+            'tenant_id' => $tenant->id,
+            'location_id' => $defaultLoc?->id,
+            'public_slug' => strtolower($tenant->code),
+            'require_approval' => false,
+            'is_enabled' => true,
+        ];
+
+        return ['config' => $syntheticConfig, 'tenant' => $tenant];
+    }
+
+    public function publicSelfRegisterShow(string $slug): JsonResponse
+    {
+        $resolved = $this->resolveSelfRegistrationConfig($slug);
+        if (! $resolved) {
             return response()->json(['success' => false, 'error' => ['code' => 'PORTAL_DISABLED', 'message' => 'Portal registrasi tidak ditemukan atau nonaktif']], 404);
         }
 
-        return response()->json(['success' => true, 'data' => $config]);
+        $config = $resolved['config'];
+        $tenant = $resolved['tenant'];
+        $locations = DB::table('locations')
+            ->where('tenant_id', $tenant->id)
+            ->whereNull('deleted_at')
+            ->where('status', 'ACTIVE')
+            ->orderBy('name')
+            ->get(['id', 'name', 'address_line', 'city', 'phone']);
+
+        $defaultLoc = $locations->firstWhere('id', $config->location_id) ?: $locations->first();
+        $tenantSlug = strtolower((string) $tenant->code);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'publicSlug' => $config->public_slug,
+                'public_slug' => $config->public_slug,
+                'requireApproval' => (bool) $config->require_approval,
+                'require_approval' => (bool) $config->require_approval,
+                'tenantName' => $tenant->name,
+                'tenant_name' => $tenant->name,
+                'locationName' => $defaultLoc?->name,
+                'location_name' => $defaultLoc?->name,
+                'defaultLocationId' => $defaultLoc?->id,
+                'clinic' => [
+                    'name' => $tenant->name,
+                    'logoUrl' => $tenant->logo_url ?? null,
+                    'tagline' => $tenant->tagline ?? null,
+                    'phone' => $tenant->phone ?? ($defaultLoc?->phone ?? null),
+                    'addressLine' => $tenant->address_line ?? ($defaultLoc?->address_line ?? null),
+                ],
+                'locations' => $locations->map(fn ($l) => [
+                    'id' => $l->id,
+                    'name' => $l->name,
+                    'addressLine' => $l->address_line,
+                    'city' => $l->city,
+                ])->values(),
+                'portalPath' => "#/Portal/{$tenantSlug}",
+                'bookingPath' => "#/Booking/{$tenantSlug}",
+            ],
+        ]);
     }
 
-    public function publicSelfRegisterSubmit(Request $request, string $slug): JsonResponse
+    public function publicSelfRegisterCheckPhone(Request $request, string $slug): JsonResponse
     {
-        $config = DB::table('self_registration_configs')->where('public_slug', strtolower($slug))->where('is_enabled', true)->first();
-        if (! $config) {
+        $resolved = $this->resolveSelfRegistrationConfig($slug);
+        if (! $resolved) {
             return response()->json(['success' => false, 'error' => ['code' => 'PORTAL_DISABLED', 'message' => 'Portal registrasi tidak ditemukan atau nonaktif']], 404);
         }
 
         $validated = $request->validate([
+            'phone' => ['required', 'string', 'max:40'],
+        ]);
+
+        $existing = CustomerLookupService::findActiveCustomerByPhone($resolved['tenant']->id, $validated['phone']);
+        if (! $existing) {
+            return response()->json(['success' => true, 'data' => ['exists' => false]]);
+        }
+
+        $petCount = DB::table('customer_sub_accounts')
+            ->where('customer_id', $existing->id)
+            ->whereNull('deleted_at')
+            ->count();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'exists' => true,
+                'recordNumber' => $existing->record_number,
+                'maskedName' => CustomerLookupService::maskName((string) $existing->first_name, $existing->last_name),
+                'petCount' => $petCount,
+            ],
+        ]);
+    }
+
+    public function publicSelfRegisterSubmit(Request $request, string $slug, OutboundMessagingService $messaging): JsonResponse
+    {
+        $resolved = $this->resolveSelfRegistrationConfig($slug);
+        if (! $resolved) {
+            return response()->json(['success' => false, 'error' => ['code' => 'PORTAL_DISABLED', 'message' => 'Portal registrasi tidak ditemukan atau nonaktif']], 404);
+        }
+
+        $config = $resolved['config'];
+        $tenant = $resolved['tenant'];
+
+        $validated = $request->validate([
+            'locationId' => ['nullable', 'uuid'],
             'firstName' => ['required', 'string', 'max:100'],
-            'lastName' => ['required', 'string', 'max:100'],
+            'lastName' => ['nullable', 'string', 'max:100'],
             'phone' => ['required', 'string', 'max:40'],
             'email' => ['nullable', 'email', 'max:255'],
+            'streetLine' => ['nullable', 'string', 'max:300'],
+            'city' => ['nullable', 'string', 'max:100'],
+            'portalPin' => ['nullable', 'string', 'min:4', 'max:12'],
+            'isPetHotelIntake' => ['nullable', 'boolean'],
+            'emergencyContactName' => ['nullable', 'string', 'max:120'],
+            'emergencyContactPhone' => ['nullable', 'string', 'max:40'],
             'petName' => ['nullable', 'string', 'max:120'],
             'species' => ['nullable', 'string', 'max:60'],
+            'pets' => ['nullable', 'array', 'max:15'],
+            'pets.*.name' => ['required_with:pets', 'string', 'max:120'],
+            'pets.*.species' => ['nullable', 'string', 'max:60'],
+            'pets.*.breed' => ['nullable', 'string', 'max:80'],
+            'pets.*.gender' => ['nullable', 'in:MALE,FEMALE,UNKNOWN'],
+            'pets.*.dateOfBirth' => ['nullable', 'date'],
+            'pets.*.colorMarkings' => ['nullable', 'string', 'max:120'],
+            'pets.*.microchipNumber' => ['nullable', 'string', 'max:80'],
+            'pets.*.allergies' => ['nullable', 'string', 'max:400'],
+            'pets.*.vaccineStatus' => ['nullable', 'string', 'max:120'],
+            'pets.*.dewormedStatus' => ['nullable', 'string', 'max:120'],
+            'pets.*.dietHabit' => ['nullable', 'string', 'max:500'],
+            'pets.*.temperament' => ['nullable', 'string', 'max:120'],
+            'duplicateAction' => ['nullable', 'in:CHECK,LINK_EXISTING,SUBMIT_FOR_REVIEW'],
+            'verificationSecret' => ['nullable', 'string', 'max:60'],
         ]);
+
+        $petsList = array_values(array_filter($validated['pets'] ?? [], fn ($p) => ! empty(trim((string) ($p['name'] ?? '')))));
+        if (empty($petsList) && ! empty(trim((string) ($validated['petName'] ?? '')))) {
+            $petsList = [[
+                'name' => trim((string) $validated['petName']),
+                'species' => $validated['species'] ?: 'Kucing',
+            ]];
+        }
+        $validated['pets'] = $petsList;
+        $validated['petName'] = $petsList[0]['name'] ?? ($validated['petName'] ?? null);
+        $validated['species'] = $petsList[0]['species'] ?? ($validated['species'] ?? null);
+        $validated['lastName'] = trim((string) ($validated['lastName'] ?? ''));
+
+        $existingCustomer = CustomerLookupService::findActiveCustomerByPhone($tenant->id, $validated['phone']);
+        $dupAction = $validated['duplicateAction'] ?? 'CHECK';
+
+        if ($existingCustomer && $dupAction === 'CHECK') {
+            $petCount = DB::table('customer_sub_accounts')
+                ->where('customer_id', $existingCustomer->id)
+                ->whereNull('deleted_at')
+                ->count();
+
+            return response()->json([
+                'success' => false,
+                'error' => [
+                    'code' => 'DUPLICATE_PHONE_FOUND',
+                    'message' => 'Nomor WhatsApp sudah terdaftar di klinik. Pilih hubungkan hewan baru ke profil Anda atau ajukan ke resepsionis.',
+                ],
+                'data' => [
+                    'existingCustomer' => [
+                        'recordNumber' => $existingCustomer->record_number,
+                        'maskedName' => CustomerLookupService::maskName((string) $existingCustomer->first_name, $existingCustomer->last_name),
+                        'petCount' => $petCount,
+                    ],
+                ],
+            ], 409);
+        }
+
+        if ($existingCustomer && $dupAction === 'LINK_EXISTING' && ! empty($validated['verificationSecret'])) {
+            if (! CustomerLookupService::verifyCustomerSecret($existingCustomer, (string) $validated['verificationSecret'])) {
+                return response()->json([
+                    'success' => false,
+                    'error' => [
+                        'code' => 'INVALID_PIN',
+                        'message' => 'PIN Portal atau Nomor Rekam Klien (ASSYA-...) tidak cocok dengan pemilik nomor HP tersebut.',
+                    ],
+                ], 422);
+            }
+        }
+
+        $targetLocationId = $validated['locationId'] ?? $config->location_id;
+        $configId = $config->id;
+        if (! $configId) {
+            $configId = (string) Str::uuid();
+            DB::table('self_registration_configs')->insert([
+                'id' => $configId,
+                'tenant_id' => $tenant->id,
+                'location_id' => $targetLocationId,
+                'public_slug' => strtolower($tenant->code),
+                'require_approval' => false,
+                'visible_fields' => json_encode(['firstName', 'lastName', 'phone', 'email', 'streetLine', 'pets']),
+                'is_enabled' => true,
+                'updated_at' => now(),
+            ]);
+        }
 
         $subId = (string) Str::uuid();
         $matchedCustId = null;
-        $status = $config->require_approval ? 'PENDING' : 'APPROVED';
+        $linkedToExisting = false;
+        $issuedPin = null;
+        $accessToken = null;
+        $recordNumber = null;
+        $petsCreated = [];
 
-        DB::transaction(function () use ($config, $validated, $subId, $status, &$matchedCustId) {
+        $canAutoLinkExisting = $existingCustomer
+            && $dupAction === 'LINK_EXISTING'
+            && ! empty($validated['verificationSecret'])
+            && ! $config->require_approval;
+
+        $status = $config->require_approval
+            ? 'PENDING'
+            : (($existingCustomer && ! $canAutoLinkExisting) ? 'PENDING' : 'APPROVED');
+
+        if ($existingCustomer && $dupAction === 'SUBMIT_FOR_REVIEW') {
+            $status = 'PENDING';
+            $validated['linkToCustomerId'] = $existingCustomer->id;
+        } elseif ($existingCustomer && $dupAction === 'LINK_EXISTING' && ! $canAutoLinkExisting) {
+            $status = 'PENDING';
+            $validated['linkToCustomerId'] = $existingCustomer->id;
+        }
+
+        $plainPinForPending = ! empty($validated['portalPin']) ? trim((string) $validated['portalPin']) : null;
+        if ($plainPinForPending && $status === 'PENDING') {
+            $validated['portalPinHash'] = Hash::make($plainPinForPending);
+        }
+        unset($validated['portalPin'], $validated['verificationSecret']);
+
+        DB::transaction(function () use (
+            $tenant,
+            $configId,
+            $targetLocationId,
+            $validated,
+            $subId,
+            $status,
+            $existingCustomer,
+            $canAutoLinkExisting,
+            $plainPinForPending,
+            &$matchedCustId,
+            &$linkedToExisting,
+            &$issuedPin,
+            &$accessToken,
+            &$recordNumber,
+            &$petsCreated
+        ) {
             if ($status === 'APPROVED') {
-                $matchedCustId = $this->provisionCustomerFromPayload($config->tenant_id, $config->location_id, $validated, null);
+                if ($canAutoLinkExisting && $existingCustomer) {
+                    $matchedCustId = $existingCustomer->id;
+                    $linkedToExisting = true;
+                    $recordNumber = $existingCustomer->record_number;
+                    $accessToken = $existingCustomer->portal_access_token;
+                    $petsCreated = $this->attachPetsAndHotelFieldsToCustomer($tenant->id, $matchedCustId, $validated);
+                } else {
+                    $provisioned = $this->provisionCustomerFromPayload(
+                        $tenant->id,
+                        $targetLocationId,
+                        array_merge($validated, ['plainPin' => $plainPinForPending]),
+                        null
+                    );
+                    $matchedCustId = $provisioned['customerId'];
+                    $recordNumber = $provisioned['recordNumber'];
+                    $issuedPin = $provisioned['pin'];
+                    $accessToken = $provisioned['accessToken'];
+                    $petsCreated = $provisioned['pets'];
+                }
             }
 
             DB::table('self_registration_submissions')->insert([
                 'id' => $subId,
-                'tenant_id' => $config->tenant_id,
-                'config_id' => $config->id,
+                'tenant_id' => $tenant->id,
+                'config_id' => $configId,
                 'submitted_payload' => json_encode($validated),
                 'status' => $status,
                 'matched_customer_id' => $matchedCustId,
@@ -836,10 +1115,54 @@ class CustomerController extends Controller
             ]);
         });
 
-        return response()->json(['success' => true, 'data' => ['id' => $subId, 'status' => $status, 'customerId' => $matchedCustId]], 201);
+        $tenantSlug = strtolower((string) $tenant->code);
+        $whatsappDispatched = false;
+
+        if ($status === 'APPROVED' && $matchedCustId && ! empty($validated['phone'])) {
+            $petSummary = count($petsCreated) > 0
+                ? implode(', ', array_map(fn ($p) => "{$p['name']} ({$p['species']})", $petsCreated))
+                : '-';
+            $pinLine = $issuedPin ? "PIN Portal: {$issuedPin}\n" : '';
+            $waBody = "Halo {$validated['firstName']}, pendaftaran Anda di {$tenant->name} berhasil!\n"
+                . "No. Rekam Klien: {$recordNumber}\n"
+                . $pinLine
+                . "Pasien/Hewan: {$petSummary}\n"
+                . "Gunakan No. WA & PIN/No. Rekam di atas untuk masuk Buku Kesehatan Digital (#/Portal/{$tenantSlug}) atau Booking Online (#/Booking/{$tenantSlug}).";
+
+            try {
+                $waRes = $messaging->dispatch(
+                    $tenant->id,
+                    'WHATSAPP',
+                    $matchedCustId,
+                    "Selamat Datang di {$tenant->name}",
+                    $waBody,
+                    CustomerLookupService::normalizePhone($validated['phone'])
+                );
+                $whatsappDispatched = ($waRes['status'] ?? '') === 'SENT';
+            } catch (\Throwable) {
+                $whatsappDispatched = false;
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $subId,
+                'status' => $status,
+                'customerId' => $matchedCustId,
+                'linkedToExisting' => $linkedToExisting,
+                'recordNumber' => $recordNumber,
+                'portalPin' => $issuedPin,
+                'accessToken' => $accessToken,
+                'pets' => $petsCreated,
+                'whatsappDispatched' => $whatsappDispatched,
+                'portalPath' => $accessToken ? "#/Portal/{$tenantSlug}?token={$accessToken}" : "#/Portal/{$tenantSlug}",
+                'bookingPath' => "#/Booking/{$tenantSlug}",
+            ],
+        ], 201);
     }
 
-    public function decideSelfRegistration(Request $request, string $submissionId): JsonResponse
+    public function decideSelfRegistration(Request $request, string $submissionId, OutboundMessagingService $messaging): JsonResponse
     {
         $ctx = $request->attributes->get('authContext');
         $validated = $request->validate(['decision' => ['required', 'in:APPROVE,REJECT']]);
@@ -854,13 +1177,33 @@ class CustomerController extends Controller
         }
 
         $matchedCustId = null;
+        $recordNumber = null;
+        $issuedPin = null;
         $nextStatus = $validated['decision'] === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+        $payload = json_decode((string) $sub->submitted_payload, true) ?: [];
 
-        DB::transaction(function () use ($ctx, $sub, $nextStatus, &$matchedCustId) {
+        DB::transaction(function () use ($ctx, $sub, $nextStatus, $payload, &$matchedCustId, &$recordNumber, &$issuedPin) {
             if ($nextStatus === 'APPROVED') {
-                $config = DB::table('self_registration_configs')->where('id', $sub->config_id)->first();
-                $payload = json_decode((string) $sub->submitted_payload, true) ?: [];
-                $matchedCustId = $this->provisionCustomerFromPayload($ctx['tenantId'], $config?->location_id, $payload, $ctx['userId']);
+                if (! empty($payload['linkToCustomerId'])) {
+                    $targetCust = DB::table('customers')
+                        ->where('id', $payload['linkToCustomerId'])
+                        ->where('tenant_id', $ctx['tenantId'])
+                        ->whereNull('deleted_at')
+                        ->first();
+                    if ($targetCust) {
+                        $matchedCustId = $targetCust->id;
+                        $recordNumber = $targetCust->record_number;
+                        $this->attachPetsAndHotelFieldsToCustomer($ctx['tenantId'], $matchedCustId, $payload);
+                    }
+                }
+
+                if (! $matchedCustId) {
+                    $config = DB::table('self_registration_configs')->where('id', $sub->config_id)->first();
+                    $provisioned = $this->provisionCustomerFromPayload($ctx['tenantId'], $payload['locationId'] ?? $config?->location_id, $payload, $ctx['userId']);
+                    $matchedCustId = $provisioned['customerId'];
+                    $recordNumber = $provisioned['recordNumber'];
+                    $issuedPin = $provisioned['pin'];
+                }
             }
 
             DB::table('self_registration_submissions')->where('id', $sub->id)->update([
@@ -871,26 +1214,76 @@ class CustomerController extends Controller
             ]);
         });
 
-        return response()->json(['success' => true, 'data' => ['status' => $nextStatus, 'customerId' => $matchedCustId]]);
+        if ($nextStatus === 'APPROVED' && $matchedCustId && ! empty($payload['phone'])) {
+            $tenant = DB::table('tenants')->where('id', $ctx['tenantId'])->first();
+            $tenantSlug = strtolower((string) ($tenant->code ?? 'assya-clinic'));
+            $pinLine = $issuedPin ? "PIN Portal: {$issuedPin}\n" : '';
+            try {
+                $messaging->dispatch(
+                    $ctx['tenantId'],
+                    'WHATSAPP',
+                    $matchedCustId,
+                    'Registrasi Disetujui',
+                    "Halo {$payload['firstName']}, pendaftaran akun Anda di {$tenant?->name} telah disetujui.\nNo. Rekam: {$recordNumber}\n{$pinLine}Portal: #/Portal/{$tenantSlug}",
+                    CustomerLookupService::normalizePhone((string) $payload['phone'])
+                );
+            } catch (\Throwable) {
+                // Non-blocking WA dispatch
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'status' => $nextStatus,
+                'customerId' => $matchedCustId,
+                'recordNumber' => $recordNumber,
+                'portalPin' => $issuedPin,
+            ],
+        ]);
     }
 
-    private function provisionCustomerFromPayload(string $tenantId, ?string $locationId, array $payload, ?string $actorUserId): string
+    /**
+     * @return array{customerId: string, recordNumber: string, pin: ?string, accessToken: string, pets: array<int, array<string, string>>}
+     */
+    private function provisionCustomerFromPayload(string $tenantId, ?string $locationId, array $payload, ?string $actorUserId): array
     {
         $custId = (string) Str::uuid();
-        DB::table('customers')->insert([
+        $recordNumber = 'ASSYA-' . strtoupper(Str::random(6));
+        $plainPin = ! empty($payload['plainPin']) ? trim((string) $payload['plainPin']) : null;
+        $pinHash = $payload['portalPinHash'] ?? null;
+        if (! $pinHash) {
+            $plainPin = $plainPin ?: (string) random_int(100000, 999999);
+            $pinHash = Hash::make($plainPin);
+        }
+        $accessToken = Str::random(40);
+
+        $insertCustomer = [
             'id' => $custId,
             'tenant_id' => $tenantId,
             'branch_location_id' => $locationId,
-            'record_number' => 'ASSYA-' . strtoupper(Str::random(6)),
+            'record_number' => $recordNumber,
             'customer_type' => 'INDIVIDUAL',
             'first_name' => $payload['firstName'] ?? 'Klien',
-            'last_name' => $payload['lastName'] ?? 'Baru',
+            'last_name' => $payload['lastName'] ?? '',
             'joined_at' => now()->toDateString(),
+            'notes' => ! empty($payload['isPetHotelIntake']) ? 'Registrasi Mandiri (+ Intake Pet Hotel)' : 'Registrasi Mandiri',
             'status' => 'ACTIVE',
             'created_by' => $actorUserId,
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+        ];
+
+        if (Schema::hasColumn('customers', 'portal_pin_hash')) {
+            $insertCustomer['portal_pin_hash'] = $pinHash;
+            $insertCustomer['portal_access_token'] = $accessToken;
+        }
+        if (Schema::hasColumn('customers', 'emergency_contact_name')) {
+            $insertCustomer['emergency_contact_name'] = $payload['emergencyContactName'] ?? null;
+            $insertCustomer['emergency_contact_phone'] = $payload['emergencyContactPhone'] ?? null;
+        }
+
+        DB::table('customers')->insert($insertCustomer);
 
         if (! empty($payload['phone'])) {
             DB::table('customer_contacts')->insert([
@@ -899,7 +1292,7 @@ class CustomerController extends Controller
                 'customer_id' => $custId,
                 'contact_type' => 'PHONE',
                 'label' => 'PRIMARY',
-                'contact_value' => $payload['phone'],
+                'contact_value' => CustomerLookupService::normalizePhone((string) $payload['phone']),
                 'is_primary' => true,
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -913,24 +1306,23 @@ class CustomerController extends Controller
                 'customer_id' => $custId,
                 'contact_type' => 'EMAIL',
                 'label' => 'PRIMARY',
-                'contact_value' => $payload['email'],
+                'contact_value' => strtolower(trim((string) $payload['email'])),
                 'is_primary' => true,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
         }
 
-        if (! empty($payload['petName'])) {
-            DB::table('customer_sub_accounts')->insert([
+        if (! empty($payload['streetLine']) || ! empty($payload['city'])) {
+            DB::table('customer_addresses')->insert([
                 'id' => (string) Str::uuid(),
                 'tenant_id' => $tenantId,
                 'customer_id' => $custId,
-                'sub_account_code' => 'PET-' . strtoupper(Str::random(5)),
-                'name' => $payload['petName'],
-                'subject_kind' => 'PET',
-                'species' => $payload['species'] ?? 'Kucing',
-                'gender' => 'UNKNOWN',
-                'status' => 'ACTIVE',
+                'label' => 'HOME',
+                'street_line' => trim((string) ($payload['streetLine'] ?? '-')),
+                'city' => $payload['city'] ?? null,
+                'country' => 'Indonesia',
+                'is_primary' => true,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
@@ -944,7 +1336,100 @@ class CustomerController extends Controller
             'updated_at' => now(),
         ]);
 
-        return $custId;
+        $petsCreated = $this->attachPetsAndHotelFieldsToCustomer($tenantId, $custId, $payload);
+
+        return [
+            'customerId' => $custId,
+            'recordNumber' => $recordNumber,
+            'pin' => $plainPin,
+            'accessToken' => $accessToken,
+            'pets' => $petsCreated,
+        ];
+    }
+
+    /**
+     * @return array<int, array<string, string>>
+     */
+    private function attachPetsAndHotelFieldsToCustomer(string $tenantId, string $customerId, array $payload): array
+    {
+        $pets = $payload['pets'] ?? [];
+        if (empty($pets) && ! empty($payload['petName'])) {
+            $pets = [[
+                'name' => $payload['petName'],
+                'species' => $payload['species'] ?? 'Kucing',
+            ]];
+        }
+
+        $hasHotelCols = Schema::hasColumn('customer_sub_accounts', 'vaccine_status');
+        if (Schema::hasColumn('customers', 'emergency_contact_name') && ! empty($payload['emergencyContactName'])) {
+            DB::table('customers')->where('id', $customerId)->update([
+                'emergency_contact_name' => $payload['emergencyContactName'],
+                'emergency_contact_phone' => $payload['emergencyContactPhone'] ?? null,
+                'updated_at' => now(),
+            ]);
+        }
+
+        $created = [];
+        foreach ($pets as $pet) {
+            $petName = trim((string) ($pet['name'] ?? ''));
+            if ($petName === '') {
+                continue;
+            }
+            $existing = DB::table('customer_sub_accounts')
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $customerId)
+                ->whereNull('deleted_at')
+                ->whereRaw('LOWER(name) = ?', [strtolower($petName)])
+                ->first();
+            if ($existing) {
+                $created[] = ['id' => $existing->id, 'name' => $existing->name, 'species' => $existing->species ?? 'Kucing'];
+                continue;
+            }
+
+            $subId = (string) Str::uuid();
+            $species = $pet['species'] ?: 'Kucing';
+            $allergyNotes = $pet['allergies'] ?? null;
+            if (! $hasHotelCols) {
+                $hotelParts = array_filter([
+                    $allergyNotes,
+                    ! empty($pet['vaccineStatus']) ? "Vaksin: {$pet['vaccineStatus']}" : null,
+                    ! empty($pet['dewormedStatus']) ? "Obat Cacing: {$pet['dewormedStatus']}" : null,
+                    ! empty($pet['dietHabit']) ? "Pakan: {$pet['dietHabit']}" : null,
+                    ! empty($pet['temperament']) ? "Sifat: {$pet['temperament']}" : null,
+                ]);
+                $allergyNotes = ! empty($hotelParts) ? implode(' | ', $hotelParts) : null;
+            }
+
+            $row = [
+                'id' => $subId,
+                'tenant_id' => $tenantId,
+                'customer_id' => $customerId,
+                'sub_account_code' => 'PET-' . strtoupper(Str::random(5)),
+                'name' => $petName,
+                'subject_kind' => 'PET',
+                'species' => $species,
+                'breed' => $pet['breed'] ?? null,
+                'gender' => $pet['gender'] ?? 'UNKNOWN',
+                'date_of_birth' => $pet['dateOfBirth'] ?? null,
+                'color_markings' => $pet['colorMarkings'] ?? null,
+                'microchip_number' => $pet['microchipNumber'] ?? null,
+                'allergies' => $allergyNotes,
+                'status' => 'ACTIVE',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ];
+            if ($hasHotelCols) {
+                $row['vaccine_status'] = $pet['vaccineStatus'] ?? null;
+                $row['dewormed_status'] = $pet['dewormedStatus'] ?? null;
+                $row['diet_habit'] = $pet['dietHabit'] ?? null;
+                $row['temperament'] = $pet['temperament'] ?? null;
+            }
+
+            DB::table('customer_sub_accounts')->insert($row);
+            $created[] = ['id' => $subId, 'name' => $petName, 'species' => $species];
+        }
+
+        return $created;
     }
 
     // --- CUSTOMER CUSTOM TEMPLATES & DYNAMIC FIELD VALUES ---

@@ -18,8 +18,10 @@ Route::prefix('v1')->group(function () {
     Route::post('/auth/login', [AuthIamController::class, 'login'])->middleware('throttle:auth-login');
     Route::post('/auth/refresh', [AuthIamController::class, 'refresh'])->middleware('throttle:auth-login');
     Route::get('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterShow'])->middleware('throttle:public-portal');
+    Route::post('/public/self-register/{slug}/check-phone', [CustomerController::class, 'publicSelfRegisterCheckPhone'])->middleware('throttle:public-portal');
     Route::post('/public/self-register/{slug}', [CustomerController::class, 'publicSelfRegisterSubmit'])->middleware('throttle:public-portal');
     Route::get('/public/online-booking/{slug}', [CalendarController::class, 'publicBookingShow'])->middleware('throttle:public-portal');
+    Route::post('/public/online-booking/{slug}/verify-owner', [CalendarController::class, 'publicBookingVerifyOwner'])->middleware('throttle:public-portal');
     Route::post('/public/online-booking/{slug}', [CalendarController::class, 'publicBookingSubmit'])->middleware('throttle:public-portal');
     Route::get('/public/owner-portal/{slug}', [OwnerPortalController::class, 'portalInfo'])->middleware('throttle:public-portal');
     Route::post('/public/owner-portal/{slug}/auth', [OwnerPortalController::class, 'authenticateOwner'])->middleware('throttle:public-portal');
@@ -273,6 +275,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/inpatient/cages/{facilityId}/sterilize', [VetClinicalController::class, 'sterilizeCage'])->middleware('rbac:CAL,appointment,UPDATE');
         Route::post('/inpatient/accrue-daily-charges', [VetClinicalController::class, 'accrueAllDailyCageCharges'])->middleware('rbac:CAL,appointment,UPDATE');
         Route::post('/appointments/{appointmentId}/switch-patient', [CalendarController::class, 'switchBookingPatient'])->middleware('rbac:CAL,appointment,UPDATE');
+        Route::post('/appointments/{appointmentId}/export-email', [CalendarController::class, 'exportBookingEmail'])->middleware('rbac:CAL,appointment,READ');
         Route::get('/patient-queue', [CalendarController::class, 'patientQueue'])->middleware('rbac:CAL,appointment,READ');
         Route::post('/patient-queue/{appointmentId}/transition', [CalendarController::class, 'transitionPatientQueue'])->middleware('rbac:CAL,appointment,UPDATE');
         Route::post('/appointments', [CalendarController::class, 'store'])->middleware('rbac:CAL,appointment,CREATE');

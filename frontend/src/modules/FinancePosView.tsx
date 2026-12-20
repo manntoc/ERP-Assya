@@ -219,6 +219,17 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
                     </div>
                   </div>
                   <div className="flex justify-between rounded-xl bg-slate-50 p-3 text-base font-bold text-teal-800"><span>Sisa Tagihan</span><span className="tabular-nums">Rp {selected.balanceDue.toLocaleString('id-ID')}</span></div>
+                  {selected.items && selected.items.length > 0 && (
+                    <div className="rounded-xl border bg-slate-50/70 p-3 space-y-1.5 text-xs">
+                      <div className="font-bold text-slate-600 uppercase text-[10px]">Rincian Item ({selected.items.length})</div>
+                      {selected.items.map((it) => (
+                        <div key={it.id} className="flex items-center justify-between gap-2">
+                          <span className="truncate text-slate-700">{it.description} &times;{it.quantity}</span>
+                          <span className="shrink-0 font-semibold tabular-nums">Rp {(it.quantity * it.unitPrice).toLocaleString('id-ID')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {selected.balanceDue > 0 && (
                     <div className="space-y-3">
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -716,27 +727,102 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
       )}
 
       {receiptOpen && selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-2xl border bg-white p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
+          <div className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border bg-white p-4 sm:p-6 print:max-h-none print:overflow-visible print:border-0">
             <div className="flex items-start justify-between border-b pb-3">
               <ClinicLetterhead branding={clinicBranding} subtitle={`Kwitansi Resmi • ${selected.invoiceNo}`} />
-              <button type="button" onClick={() => setReceiptOpen(false)}><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setReceiptOpen(false)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 print:hidden"><X className="h-4 w-4" /></button>
             </div>
-            <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between"><span className="text-slate-500">Klien</span><span className="font-semibold">{selected.customerName}</span></div>
-              {selected.patientName && <div className="flex justify-between"><span className="text-slate-500">Pasien</span><span className="font-semibold">{selected.patientName}</span></div>}
-              <div className="flex justify-between"><span className="text-slate-500">Status Pembayaran</span><span className="font-bold">{selected.paymentStatus}</span></div>
+
+            <div className="grid grid-cols-1 gap-1.5 rounded-xl bg-slate-50 p-3 text-xs sm:grid-cols-2">
+              <div><span className="text-slate-500">Klien:</span> <strong className="text-slate-900">{selected.customerName}</strong>{selected.customerRecordNumber ? <span className="ml-1 font-mono text-[10px] text-slate-500">({selected.customerRecordNumber})</span> : null}</div>
+              <div><span className="text-slate-500">Tanggal:</span> <strong className="tabular-nums">{new Date(selected.issueDate).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div>
+              {selected.patientName && <div><span className="text-slate-500">Pasien / Hewan:</span> <strong>{selected.patientName}</strong></div>}
+              {selected.locationName && <div><span className="text-slate-500">Cabang:</span> <strong>{selected.locationName}</strong></div>}
+              <div className="sm:col-span-2 flex items-center justify-between pt-1 border-t border-slate-200/80">
+                <span className="text-slate-500">Status Pembayaran</span>
+                <StatusPill status={selected.paymentStatus} />
+              </div>
             </div>
+
+            {/* RINCIAN ITEM LAYANAN & PRODUK */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Rincian Item Tagihan</div>
+              <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-default)' }}>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b bg-slate-50 text-[10px] uppercase text-slate-500">
+                    <tr>
+                      <th className="px-2.5 py-2">Item / Layanan</th>
+                      <th className="px-2 py-2 text-right">Qty</th>
+                      <th className="px-2 py-2 text-right">Harga</th>
+                      <th className="px-2.5 py-2 text-right">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {(selected.items ?? []).map((it) => {
+                      const baseLine = it.quantity * it.unitPrice;
+                      return (
+                        <tr key={it.id}>
+                          <td className="px-2.5 py-2">
+                            <div className="font-semibold text-slate-800">{it.description}</div>
+                            <div className="text-[10px] text-slate-500">
+                              {it.itemKind === 'SERVICE' ? 'Layanan/Jasa' : it.itemKind === 'BUNDLE' ? 'Bundel' : 'Produk/Obat'}
+                              {it.discountAmount > 0 ? ` • Diskon -Rp ${it.discountAmount.toLocaleString('id-ID')}` : ''}
+                              {it.taxAmount > 0 ? ` • PPN ${it.taxRatePercent}% (+Rp ${it.taxAmount.toLocaleString('id-ID')})` : ''}
+                            </div>
+                          </td>
+                          <td className="px-2 py-2 text-right tabular-nums">{it.quantity}</td>
+                          <td className="px-2 py-2 text-right tabular-nums">Rp {it.unitPrice.toLocaleString('id-ID')}</td>
+                          <td className="px-2.5 py-2 text-right font-semibold tabular-nums">Rp {baseLine.toLocaleString('id-ID')}</td>
+                        </tr>
+                      );
+                    })}
+                    {(!selected.items || selected.items.length === 0) && (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-4 text-center text-slate-400">Rincian item belum tersedia untuk invoice ini.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
             <div className="border-y py-3 space-y-1 text-xs">
               <div className="flex justify-between"><span>Subtotal</span><span className="tabular-nums">Rp {selected.subtotal.toLocaleString('id-ID')}</span></div>
               {selected.discountTotal > 0 && <div className="flex justify-between text-emerald-700"><span>Diskon Promo</span><span className="tabular-nums">-Rp {selected.discountTotal.toLocaleString('id-ID')}</span></div>}
               {selected.taxTotal > 0 && <div className="flex justify-between"><span>Pajak</span><span className="tabular-nums">Rp {selected.taxTotal.toLocaleString('id-ID')}</span></div>}
               <div className="flex justify-between"><span>Total Tagihan</span><span className="tabular-nums font-semibold">Rp {selected.totalAmount.toLocaleString('id-ID')}</span></div>
               <div className="flex justify-between"><span>Sudah Dibayar</span><span className="tabular-nums text-emerald-700">Rp {selected.paidAmount.toLocaleString('id-ID')}</span></div>
+              {selected.creditApplied > 0 && <div className="flex justify-between"><span>Potongan Deposit</span><span className="tabular-nums text-teal-700">Rp {selected.creditApplied.toLocaleString('id-ID')}</span></div>}
               <div className="flex justify-between text-sm font-bold text-teal-800 pt-1"><span>Sisa Tagihan</span><span className="tabular-nums">Rp {selected.balanceDue.toLocaleString('id-ID')}</span></div>
             </div>
+
+            {selected.payments && selected.payments.length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Riwayat Pembayaran</div>
+                <div className="space-y-1">
+                  {selected.payments.map((pm) => (
+                    <div key={pm.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
+                      <div>
+                        <span className="font-mono font-semibold text-teal-800">{pm.paymentNo}</span>
+                        <span className="ml-1.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700 border">{pm.paymentMethod.replace('_', ' ')}</span>
+                        <span className="ml-1.5 text-[10px] text-slate-500">{new Date(pm.paidAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</span>
+                      </div>
+                      <span className="font-bold tabular-nums text-emerald-700">Rp {pm.amount.toLocaleString('id-ID')}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selected.notes && (
+              <div className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                <strong>Catatan:</strong> {selected.notes}
+              </div>
+            )}
+
             {clinicBranding?.receiptFooter && <p className="text-center text-[11px] text-slate-500 italic">{clinicBranding.receiptFooter}</p>}
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 print:hidden">
               <button type="button" onClick={() => setReceiptOpen(false)} className="rounded-xl border px-4 py-2 text-xs">Tutup</button>
               <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white"><Printer className="h-3.5 w-3.5" /> Cetak / PDF</button>
             </div>

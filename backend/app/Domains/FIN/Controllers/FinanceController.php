@@ -21,6 +21,7 @@ class FinanceController extends Controller
         $query = DB::table('sales_invoices as si')
             ->join('customers as c', 'c.id', '=', 'si.customer_id')
             ->leftJoin('customer_sub_accounts as sa', 'sa.id', '=', 'si.sub_account_id')
+            ->leftJoin('locations as l', 'l.id', '=', 'si.location_id')
             ->where('si.tenant_id', $ctx['tenantId'])
             ->whereNull('si.deleted_at');
 
@@ -28,26 +29,74 @@ class FinanceController extends Controller
             $query->where('si.location_id', $locationId);
         }
 
-        $rows = $query
-            ->select('si.*', 'c.first_name', 'c.last_name', 'sa.name as patient_name')
+        $invoices = $query
+            ->select(
+                'si.*',
+                'c.first_name',
+                'c.last_name',
+                'c.record_number as customer_record_number',
+                'sa.name as patient_name',
+                'l.name as location_name'
+            )
             ->orderByDesc('si.issue_date')
-            ->get()
-            ->map(fn ($r) => [
-                'id' => $r->id,
-                'invoiceNo' => $r->invoice_no,
-                'customerId' => $r->customer_id,
-                'customerName' => trim("{$r->first_name} {$r->last_name}"),
-                'patientName' => $r->patient_name,
-                'issueDate' => $r->issue_date,
-                'subtotal' => (float) $r->subtotal,
-                'discountTotal' => (float) $r->discount_total,
-                'taxTotal' => (float) $r->tax_total,
-                'totalAmount' => (float) $r->total_amount,
-                'paidAmount' => (float) $r->paid_amount,
-                'creditApplied' => (float) $r->credit_applied,
-                'balanceDue' => (float) $r->balance_due,
-                'paymentStatus' => $r->payment_status,
-            ]);
+            ->get();
+
+        $invoiceIds = $invoices->pluck('id')->all();
+        $itemsByInv = empty($invoiceIds)
+            ? collect()
+            : DB::table('sales_invoice_items')
+                ->where('tenant_id', $ctx['tenantId'])
+                ->whereIn('invoice_id', $invoiceIds)
+                ->get()
+                ->groupBy('invoice_id');
+
+        $paymentsByInv = empty($invoiceIds)
+            ? collect()
+            : DB::table('payments')
+                ->where('tenant_id', $ctx['tenantId'])
+                ->whereIn('invoice_id', $invoiceIds)
+                ->orderBy('paid_at')
+                ->get()
+                ->groupBy('invoice_id');
+
+        $rows = $invoices->map(fn ($r) => [
+            'id' => $r->id,
+            'invoiceNo' => $r->invoice_no,
+            'customerId' => $r->customer_id,
+            'customerRecordNumber' => $r->customer_record_number,
+            'customerName' => trim("{$r->first_name} {$r->last_name}"),
+            'patientName' => $r->patient_name,
+            'locationName' => $r->location_name,
+            'issueDate' => $r->issue_date,
+            'subtotal' => (float) $r->subtotal,
+            'discountTotal' => (float) $r->discount_total,
+            'taxTotal' => (float) $r->tax_total,
+            'totalAmount' => (float) $r->total_amount,
+            'paidAmount' => (float) $r->paid_amount,
+            'creditApplied' => (float) $r->credit_applied,
+            'balanceDue' => (float) $r->balance_due,
+            'paymentStatus' => $r->payment_status,
+            'notes' => $r->notes,
+            'items' => $itemsByInv->get($r->id, collect())->map(fn ($it) => [
+                'id' => $it->id,
+                'itemKind' => $it->item_kind,
+                'description' => $it->description,
+                'quantity' => (float) $it->quantity,
+                'unitPrice' => (float) $it->unit_price,
+                'discountAmount' => (float) $it->discount_amount,
+                'taxRatePercent' => (float) $it->tax_rate_percent,
+                'taxAmount' => (float) $it->tax_amount,
+                'lineTotal' => (float) $it->line_total,
+            ])->values(),
+            'payments' => $paymentsByInv->get($r->id, collect())->map(fn ($pm) => [
+                'id' => $pm->id,
+                'paymentNo' => $pm->payment_no,
+                'paymentMethod' => $pm->payment_method,
+                'amount' => (float) $pm->amount,
+                'paidAt' => $pm->paid_at,
+                'referenceNo' => $pm->reference_no,
+            ])->values(),
+        ]);
 
         return response()->json(['success' => true, 'data' => $rows]);
     }

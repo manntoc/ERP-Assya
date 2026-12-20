@@ -39,6 +39,7 @@ const MessageHubView = lazy(() => import('./modules/MessageHubView').then((m) =>
 const ProductsView = lazy(() => import('./modules/ProductsView').then((m) => ({ default: m.ProductsView })));
 const PublicBookingView = lazy(() => import('./modules/PublicBookingView').then((m) => ({ default: m.PublicBookingView })));
 const PublicOwnerPortalView = lazy(() => import('./modules/PublicOwnerPortalView').then((m) => ({ default: m.PublicOwnerPortalView })));
+const PublicSelfRegisterView = lazy(() => import('./modules/PublicSelfRegisterView').then((m) => ({ default: m.PublicSelfRegisterView })));
 const PromotionsView = lazy(() => import('./modules/PromotionsView').then((m) => ({ default: m.PromotionsView })));
 const QueueBoardView = lazy(() => import('./modules/QueueBoardView').then((m) => ({ default: m.QueueBoardView })));
 const ReportsView = lazy(() => import('./modules/ReportsView').then((m) => ({ default: m.ReportsView })));
@@ -148,7 +149,29 @@ const DEMO_PRODUCTS: ProductItem[] = [
 ];
 
 const DEMO_INVOICES: SalesInvoiceItem[] = [
-  { id: 'inv-1', invoiceNo: 'INV-2026-0891', customerId: 'cust-1', customerName: 'Andi Wijaya', patientName: 'Milo', issueDate: new Date().toISOString(), subtotal: 250000, discountTotal: 0, taxTotal: 27500, totalAmount: 277500, paidAmount: 0, creditApplied: 0, balanceDue: 277500, paymentStatus: 'UNPAID' },
+  {
+    id: 'inv-1',
+    invoiceNo: 'INV-2026-0891',
+    customerId: 'cust-1',
+    customerRecordNumber: 'ASSYA-00142',
+    customerName: 'Andi Wijaya',
+    patientName: 'Milo',
+    locationName: 'Klinik Assya Pusat (Kemang)',
+    issueDate: new Date().toISOString(),
+    subtotal: 250000,
+    discountTotal: 0,
+    taxTotal: 27500,
+    totalAmount: 277500,
+    paidAmount: 0,
+    creditApplied: 0,
+    balanceDue: 277500,
+    paymentStatus: 'UNPAID',
+    items: [
+      { id: 'd-it-1', itemKind: 'SERVICE', description: 'Konsultasi Umum & Pemeriksaan Fisik', quantity: 1, unitPrice: 150000, discountAmount: 0, taxRatePercent: 11, taxAmount: 16500, lineTotal: 166500 },
+      { id: 'd-it-2', itemKind: 'PRODUCT', description: 'Amoxicillin Veterinary 250mg', quantity: 1, unitPrice: 100000, discountAmount: 0, taxRatePercent: 11, taxAmount: 11000, lineTotal: 111000 },
+    ],
+    payments: [],
+  },
 ];
 
 const NAV_GROUPS: Array<{ groupLabel: string; items: Array<{ key: NavModuleKey; label: string; icon: React.ReactNode }> }> = [
@@ -593,6 +616,14 @@ export function App() {
     return (
       <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Portal Pemilik Hewan...</div>}>
         <PublicOwnerPortalView slug={routeState.entityId} />
+      </Suspense>
+    );
+  }
+
+  if (routeState.subSection === 'PUBLIC_SELF_REGISTER' && routeState.entityId) {
+    return (
+      <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Formulir Pendaftaran Pasien...</div>}>
+        <PublicSelfRegisterView slug={routeState.entityId} />
       </Suspense>
     );
   }

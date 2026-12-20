@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { BedDouble, Calendar, ExternalLink, FileText, HeartPulse, KeyRound, LogOut, PawPrint, Printer, ReceiptText, Syringe, Wallet } from 'lucide-react';
+import { BedDouble, Calendar, ExternalLink, FileText, HeartPulse, KeyRound, LogOut, PawPrint, Printer, ReceiptText, Syringe, UserPlus, Wallet } from 'lucide-react';
+import { PublicSelfRegisterView } from './PublicSelfRegisterView';
 
 interface PublicOwnerPortalViewProps {
   slug: string;
@@ -61,6 +62,7 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
 
   const [contact, setContact] = useState('');
   const [secret, setSecret] = useState('');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -158,6 +160,35 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
     setDashboard(null);
   };
 
+  const handlePortalAccessFromRegister = async (portalPath: string) => {
+    const q = portalPath.split('?')[1] || '';
+    const token = new URLSearchParams(q).get('token');
+    if (!token) {
+      setAuthMode('login');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const authRes = await fetch(`/api/v1/public/owner-portal/${encodeURIComponent(slug)}/auth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ accessToken: token }),
+      });
+      const authJson = await authRes.json().catch(() => ({}));
+      if (authRes.ok && authJson?.data?.portalToken) {
+        const tok = authJson.data.portalToken as string;
+        window.sessionStorage.setItem(`${PORTAL_TOKEN_KEY}_${slug}`, tok);
+        setPortalJwt(tok);
+        await loadDashboardWithToken(tok);
+      } else {
+        setAuthMode('login');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   if (loading && !clinicInfo && !dashboard) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6" style={{ backgroundColor: 'var(--bg-canvas)' }}>
@@ -200,26 +231,67 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
         </div>
 
         {!dashboard ? (
-          <form onSubmit={handleLogin} className="mx-auto max-w-md space-y-4 rounded-2xl border bg-white p-6 shadow-sm" style={{ borderColor: 'var(--border-default)' }}>
-            <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <KeyRound className="h-5 w-5 text-teal-700" /> Masuk Portal Pemilik Hewan
+          <div className="space-y-4">
+            <div className="mx-auto flex max-w-md justify-center">
+              <div className="inline-flex w-full rounded-xl border bg-white p-1 text-xs font-semibold shadow-xs" style={{ borderColor: 'var(--border-default)' }}>
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('login')}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 transition"
+                  style={authMode === 'login' ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : { color: 'var(--text-secondary)' }}
+                >
+                  <KeyRound className="h-3.5 w-3.5" /> Masuk Portal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('register')}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 transition"
+                  style={authMode === 'register' ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : { color: 'var(--text-secondary)' }}
+                >
+                  <UserPlus className="h-3.5 w-3.5" /> Daftar Pemilik Baru
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-slate-500">
-              Masukkan Nomor WhatsApp / Email yang terdaftar di klinik beserta <strong>PIN Portal</strong> (atau <strong>Nomor Rekam Klien</strong> seperti <code>ASSYA-...</code>).
-            </p>
-            {error && <div className="rounded-xl bg-rose-50 p-3 text-xs font-semibold text-rose-700">{error}</div>}
-            <label className="block text-xs font-semibold text-slate-700">
-              No. WhatsApp / Email Terdaftar *
-              <input required value={contact} onChange={(e) => setContact(e.target.value)} placeholder="0812xxxx atau email@domain.com" className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
-            </label>
-            <label className="block text-xs font-semibold text-slate-700">
-              PIN Portal / Nomor Rekam Klien *
-              <input required value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="PIN 6 digit atau ASSYA-XXXXXX" className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
-            </label>
-            <button type="submit" disabled={loading} className="w-full rounded-xl bg-teal-700 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
-              {loading ? 'Memverifikasi...' : 'Buka Buku Kesehatan Hewan'}
-            </button>
-          </form>
+
+            {authMode === 'login' ? (
+              <form onSubmit={handleLogin} className="mx-auto max-w-md space-y-4 rounded-2xl border bg-white p-6 shadow-sm" style={{ borderColor: 'var(--border-default)' }}>
+                <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <KeyRound className="h-5 w-5 text-teal-700" /> Masuk Portal Pemilik Hewan
+                </div>
+                <p className="text-xs text-slate-500">
+                  Masukkan Nomor WhatsApp / Email yang terdaftar di klinik beserta <strong>PIN Portal</strong> (atau <strong>Nomor Rekam Klien</strong> seperti <code>ASSYA-...</code>).
+                </p>
+                {error && <div className="rounded-xl bg-rose-50 p-3 text-xs font-semibold text-rose-700">{error}</div>}
+                <label className="block text-xs font-semibold text-slate-700">
+                  No. WhatsApp / Email Terdaftar *
+                  <input required value={contact} onChange={(e) => setContact(e.target.value)} placeholder="0812xxxx atau email@domain.com" className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
+                </label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  PIN Portal / Nomor Rekam Klien *
+                  <input required value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="PIN 6 digit atau ASSYA-XXXXXX" className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
+                </label>
+                <button type="submit" disabled={loading} className="w-full rounded-xl bg-teal-700 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
+                  {loading ? 'Memverifikasi...' : 'Buka Buku Kesehatan Hewan'}
+                </button>
+                <div className="border-t pt-3 text-center text-xs text-slate-500">
+                  Belum pernah terdaftar di klinik?{' '}
+                  <button type="button" onClick={() => setAuthMode('register')} className="font-bold text-teal-700 hover:underline">
+                    Daftar Pemilik Baru Sekarang
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mx-auto max-w-2xl">
+                <PublicSelfRegisterView
+                  slug={slug}
+                  embedded
+                  onPortalAccessReady={(portalPath) => {
+                    void handlePortalAccessFromRegister(portalPath);
+                  }}
+                />
+              </div>
+            )}
+          </div>
         ) : (
           <div className="space-y-5">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

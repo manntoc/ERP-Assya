@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, CheckCircle2, Clock, MapPin, PawPrint, Stethoscope, User } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, KeyRound, MapPin, PawPrint, Plus, Stethoscope, Trash2, User, UserCheck } from 'lucide-react';
 
 interface PublicBookingViewProps {
   slug: string;
@@ -18,14 +18,27 @@ interface PortalMeta {
   locations: Array<{ id: string; name: string; addressLine: string | null; city: string | null; phone: string | null }>;
   services: Array<{ id: string; name: string; description: string | null; serviceType: string; durationMinutes: number; basePrice: number; colorHex: string }>;
   staff: Array<{ id: string; fullName: string; jobTitle: string; defaultLocationId: string | null }>;
+  registerPath?: string;
+  portalPath?: string;
+}
+
+interface VerifiedOwner {
+  customerId: string;
+  fullName: string;
+  recordNumber: string;
+  phone: string;
+  email: string;
+  pets: Array<{ id: string; name: string; species: string | null; breed: string | null }>;
 }
 
 interface BookingReceipt {
   appointmentId: string;
+  appointmentIds?: string[];
   queueStage: string;
   locationName: string;
   serviceName: string;
   patientName: string;
+  patientNames?: string[];
   startAt: string;
 }
 
@@ -42,12 +55,20 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({ slug }) =>
   const [bookingDate, setBookingDate] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10));
   const [bookingTime, setBookingTime] = useState('10:00');
 
+  const [ownerMode, setOwnerMode] = useState<'NEW' | 'RETURNING'>('NEW');
+  const [lookupContact, setLookupContact] = useState('');
+  const [lookupSecret, setLookupSecret] = useState('');
+  const [verifyingOwner, setVerifyingOwner] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifiedOwner, setVerifiedOwner] = useState<VerifiedOwner | null>(null);
+  const [selectedSubIds, setSelectedSubIds] = useState<string[]>([]);
+  const [showAddPetInReturning, setShowAddPetInReturning] = useState(false);
+
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [petName, setPetName] = useState('');
-  const [species, setSpecies] = useState('Kucing');
+  const [newPets, setNewPets] = useState<Array<{ name: string; species: string }>>([{ name: '', species: 'Kucing' }]);
   const [notes, setNotes] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
@@ -76,28 +97,88 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({ slug }) =>
 
   const selectedService = meta?.services.find((s) => s.id === serviceId);
 
+  const handleVerifyOwner = async () => {
+    if (!lookupContact.trim() || !lookupSecret.trim()) {
+      setVerifyError('Masukkan Nomor WhatsApp/Email dan PIN Portal atau Nomor Rekam Klien (ASSYA-...).');
+      return;
+    }
+    setVerifyingOwner(true);
+    setVerifyError(null);
+    try {
+      const res = await fetch(`/api/v1/public/online-booking/${encodeURIComponent(slug)}/verify-owner`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ contact: lookupContact, secret: lookupSecret }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.data) {
+        throw new Error(json?.error?.message || 'Data pemilik tidak ditemukan atau PIN tidak cocok.');
+      }
+      const owner = json.data as VerifiedOwner;
+      setVerifiedOwner(owner);
+      setSelectedSubIds(owner.pets[0] ? [owner.pets[0].id] : []);
+      if (owner.pets.length === 0) {
+        setShowAddPetInReturning(true);
+      }
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'Gagal memverifikasi pemilik.');
+    } finally {
+      setVerifyingOwner(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setSubmitError(null);
+    const cleanNewPets = newPets.filter((p) => p.name.trim().length > 0);
+
+    if (ownerMode === 'RETURNING') {
+      if (!verifiedOwner) {
+        setSubmitError('Silakan verifikasi profil klien Anda terlebih dahulu.');
+        return;
+      }
+      if (selectedSubIds.length === 0 && cleanNewPets.length === 0) {
+        setSubmitError('Pilih minimal 1 hewan terdaftar atau tambahkan hewan baru.');
+        return;
+      }
+    } else if (cleanNewPets.length === 0) {
+      setSubmitError('Isi minimal 1 nama hewan / pasien.');
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const startAt = `${bookingDate}T${bookingTime}:00`;
+      const payload =
+        ownerMode === 'RETURNING' && verifiedOwner
+          ? {
+              locationId,
+              serviceId,
+              staffId: staffId || null,
+              startAt,
+              existingCustomerId: verifiedOwner.customerId,
+              verificationSecret: lookupSecret.trim(),
+              selectedSubAccountIds: selectedSubIds,
+              newPets: cleanNewPets,
+              notes: notes || null,
+            }
+          : {
+              locationId,
+              serviceId,
+              staffId: staffId || null,
+              startAt,
+              firstName,
+              lastName,
+              phone,
+              email: email || null,
+              newPets: cleanNewPets,
+              notes: notes || null,
+            };
+
       const res = await fetch(`/api/v1/public/online-booking/${encodeURIComponent(slug)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          locationId,
-          serviceId,
-          staffId: staffId || null,
-          startAt,
-          firstName,
-          lastName,
-          phone,
-          email: email || null,
-          petName,
-          species,
-          notes: notes || null,
-        }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.data) {
@@ -170,10 +251,20 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({ slug }) =>
               <div><span className="text-slate-500">Pasien / Hewan:</span> <span className="font-semibold">{receipt.patientName}</span></div>
               <div><span className="text-slate-500">Layanan:</span> <span className="font-semibold">{receipt.serviceName}</span></div>
               <div><span className="text-slate-500">Waktu Permintaan:</span> <span className="font-semibold">{new Date(receipt.startAt).toLocaleString('id-ID')}</span></div>
+              {(receipt.appointmentIds?.length ?? 1) > 1 && (
+                <div className="text-[11px] font-semibold text-teal-800">Total {receipt.appointmentIds?.length} jadwal berurutan dibuat untuk seluruh hewan terpilih.</div>
+              )}
             </div>
-            <button type="button" onClick={() => setReceipt(null)} className="rounded-xl bg-teal-700 px-5 py-2.5 text-xs font-semibold text-white">
-              Buat Booking Lainnya
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button type="button" onClick={() => setReceipt(null)} className="rounded-xl bg-teal-700 px-5 py-2.5 text-xs font-semibold text-white">
+                Buat Booking Lainnya
+              </button>
+              {meta.portalPath && (
+                <a href={meta.portalPath} className="rounded-xl border border-teal-700 px-4 py-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-50">
+                  Buka Portal Pemilik
+                </a>
+              )}
+            </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="rounded-2xl border bg-white p-6 shadow-sm space-y-5" style={{ borderColor: 'var(--border-default)' }}>
@@ -227,18 +318,205 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({ slug }) =>
               </div>
             )}
 
-            <div className="border-t pt-4 space-y-3" style={{ borderColor: 'var(--border-default)' }}>
-              <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
-                <PawPrint className="h-4 w-4 text-teal-700" /> Data Pemilik &amp; Pasien
-              </h2>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
-                <input required placeholder="Nama Depan Pemilik *" value={firstName} onChange={(e) => setFirstName(e.target.value)} className="rounded-xl border px-3 py-2" />
-                <input placeholder="Nama Belakang" value={lastName} onChange={(e) => setLastName(e.target.value)} className="rounded-xl border px-3 py-2" />
-                <input required placeholder="No. WhatsApp / HP Aktif *" value={phone} onChange={(e) => setPhone(e.target.value)} className="rounded-xl border px-3 py-2" />
-                <input type="email" placeholder="Email (Opsional)" value={email} onChange={(e) => setEmail(e.target.value)} className="rounded-xl border px-3 py-2" />
-                <input required placeholder="Nama Hewan / Pasien *" value={petName} onChange={(e) => setPetName(e.target.value)} className="rounded-xl border px-3 py-2" />
-                <input placeholder="Spesies (mis. Kucing / Anjing)" value={species} onChange={(e) => setSpecies(e.target.value)} className="rounded-xl border px-3 py-2" />
+            <div className="border-t pt-4 space-y-4" style={{ borderColor: 'var(--border-default)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
+                  <PawPrint className="h-4 w-4 text-teal-700" /> Data Pemilik &amp; Pasien
+                </h2>
+                <div className="inline-flex rounded-xl border bg-slate-50 p-1 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOwnerMode('NEW');
+                      setVerifyError(null);
+                    }}
+                    className="rounded-lg px-3 py-1 transition"
+                    style={ownerMode === 'NEW' ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : { color: 'var(--text-secondary)' }}
+                  >
+                    Klien Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOwnerMode('RETURNING');
+                      setSubmitError(null);
+                    }}
+                    className="rounded-lg px-3 py-1 transition"
+                    style={ownerMode === 'RETURNING' ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : { color: 'var(--text-secondary)' }}
+                  >
+                    Sudah Pernah Berkunjung?
+                  </button>
+                </div>
               </div>
+
+              {ownerMode === 'RETURNING' ? (
+                <div className="space-y-3">
+                  {!verifiedOwner ? (
+                    <div className="rounded-xl border bg-slate-50 p-4 space-y-3 text-xs">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                        <KeyRound className="h-4 w-4 text-teal-700" /> Masuk Cepat Pemilik Hewan Terdaftar
+                      </div>
+                      <p className="text-slate-600">
+                        Cukup masukkan Nomor WA / Email dan PIN Portal (atau Nomor Rekam <code>ASSYA-...</code>) agar data hewan Anda langsung muncul.
+                      </p>
+                      {verifyError && <div className="rounded-lg bg-rose-50 p-2.5 font-semibold text-rose-700">{verifyError}</div>}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <input
+                          placeholder="No. WA / Email Terdaftar *"
+                          value={lookupContact}
+                          onChange={(e) => setLookupContact(e.target.value)}
+                          className="rounded-xl border bg-white px-3 py-2 text-sm"
+                        />
+                        <input
+                          placeholder="PIN 6 Digit / ASSYA-..."
+                          value={lookupSecret}
+                          onChange={(e) => setLookupSecret(e.target.value)}
+                          className="rounded-xl border bg-white px-3 py-2 text-sm"
+                        />
+                        <button
+                          type="button"
+                          disabled={verifyingOwner}
+                          onClick={() => void handleVerifyOwner()}
+                          className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                        >
+                          {verifyingOwner ? 'Mencari...' : 'Tampilkan Hewan Saya'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <UserCheck className="h-4 w-4 text-emerald-700" />
+                          <div>
+                            <div className="font-bold text-sm text-emerald-950">{verifiedOwner.fullName}</div>
+                            <div className="text-emerald-800">No. Rekam: <code className="font-mono font-bold">{verifiedOwner.recordNumber}</code> • {verifiedOwner.phone}</div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVerifiedOwner(null);
+                            setSelectedSubIds([]);
+                          }}
+                          className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          Ganti Akun
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="font-bold text-slate-800">Centang Hewan yang Akan Berkunjung ({selectedSubIds.length} dipilih):</div>
+                        <div className="flex flex-wrap gap-2">
+                          {verifiedOwner.pets.map((pet) => {
+                            const checked = selectedSubIds.includes(pet.id);
+                            return (
+                              <label
+                                key={pet.id}
+                                className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 font-semibold ${checked ? 'border-teal-600 bg-white text-teal-900 ring-1 ring-teal-500' : 'bg-white/70 text-slate-700'}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedSubIds((prev) =>
+                                      prev.includes(pet.id) ? prev.filter((x) => x !== pet.id) : [...prev, pet.id],
+                                    )
+                                  }
+                                />
+                                <span>{pet.name}</span>
+                                <span className="text-[11px] font-normal text-slate-500">({pet.species || 'Hewan'}{pet.breed ? ` • ${pet.breed}` : ''})</span>
+                              </label>
+                            );
+                          })}
+                          {verifiedOwner.pets.length === 0 && (
+                            <span className="text-slate-500">Belum ada hewan terdaftar pada akun ini.</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddPetInReturning((v) => !v)}
+                          className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> {showAddPetInReturning ? 'Sembunyikan Tambah Hewan Baru' : 'Bawa Hewan Baru yang Belum Terdaftar?'}
+                        </button>
+                        {showAddPetInReturning && (
+                          <div className="mt-2 space-y-2">
+                            {newPets.map((np, idx) => (
+                              <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                                <input placeholder="Nama Hewan Baru" value={np.name} onChange={(e) => setNewPets((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))} className="rounded-xl border bg-white px-3 py-1.5 sm:col-span-6" />
+                                <input placeholder="Spesies (Kucing/Anjing)" value={np.species} onChange={(e) => setNewPets((prev) => prev.map((x, i) => (i === idx ? { ...x, species: e.target.value } : x)))} className="rounded-xl border bg-white px-3 py-1.5 sm:col-span-4" />
+                                {newPets.length > 1 && (
+                                  <button type="button" onClick={() => setNewPets((prev) => prev.filter((_, i) => i !== idx))} className="text-rose-600 sm:col-span-2">Hapus</button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
+                    <input required placeholder="Nama Depan Pemilik *" value={firstName} onChange={(e) => setFirstName(e.target.value)} className="rounded-xl border px-3 py-2" />
+                    <input placeholder="Nama Belakang" value={lastName} onChange={(e) => setLastName(e.target.value)} className="rounded-xl border px-3 py-2" />
+                    <input required placeholder="No. WhatsApp / HP Aktif *" value={phone} onChange={(e) => setPhone(e.target.value)} className="rounded-xl border px-3 py-2" />
+                    <input type="email" placeholder="Email (Opsional)" value={email} onChange={(e) => setEmail(e.target.value)} className="rounded-xl border px-3 py-2" />
+                  </div>
+                  <div className="space-y-2 rounded-xl border bg-slate-50 p-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-700">Daftar Hewan yang Dibawa ({newPets.length})</span>
+                      <button
+                        type="button"
+                        onClick={() => setNewPets((prev) => [...prev, { name: '', species: 'Kucing' }])}
+                        className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"
+                      >
+                        <Plus className="h-3 w-3" /> Tambah Hewan
+                      </button>
+                    </div>
+                    {newPets.map((np, idx) => (
+                      <div key={idx} className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-12">
+                        <input
+                          required={idx === 0}
+                          placeholder={`Nama Hewan #${idx + 1} *`}
+                          value={np.name}
+                          onChange={(e) => setNewPets((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
+                          className="rounded-xl border bg-white px-3 py-2 sm:col-span-6"
+                        />
+                        <input
+                          placeholder="Spesies (Kucing/Anjing)"
+                          value={np.species}
+                          onChange={(e) => setNewPets((prev) => prev.map((x, i) => (i === idx ? { ...x, species: e.target.value } : x)))}
+                          className="rounded-xl border bg-white px-3 py-2 sm:col-span-5"
+                        />
+                        {newPets.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setNewPets((prev) => prev.filter((_, i) => i !== idx))}
+                            className="inline-flex items-center justify-center rounded-xl border bg-white p-2 text-rose-600 hover:bg-rose-50 sm:col-span-1"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {meta.registerPath && (
+                    <div className="text-[11px] text-slate-500">
+                      Ingin sekalian isi alamat lengkap &amp; formulir syarat Pet Hotel?{' '}
+                      <a href={meta.registerPath} className="font-semibold text-teal-700 hover:underline">
+                        Daftar Akun Mandiri di sini
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <textarea rows={2} placeholder="Keluhan atau catatan tambahan..." value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm" />
             </div>
 

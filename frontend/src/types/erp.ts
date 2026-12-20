@@ -151,6 +151,8 @@ export interface CustomerItem {
   reportingSegment: string;
   phone: string;
   email: string;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
   creditBalance: number;
   status: 'ACTIVE' | 'INACTIVE' | 'MERGED';
   reminders?: Array<{
@@ -168,6 +170,11 @@ export interface CustomerItem {
     species: string | null;
     breed: string | null;
     gender: string | null;
+    allergies?: string | null;
+    vaccineStatus?: string | null;
+    dewormedStatus?: string | null;
+    dietHabit?: string | null;
+    temperament?: string | null;
     satusehatIhsId: string | null;
     photoUrl?: string | null;
   }>;
@@ -241,8 +248,10 @@ export interface SalesInvoiceItem {
   id: string;
   invoiceNo: string;
   customerId: string;
+  customerRecordNumber?: string | null;
   customerName: string;
   patientName: string | null;
+  locationName?: string | null;
   issueDate: string;
   subtotal: number;
   discountTotal: number;
@@ -252,6 +261,26 @@ export interface SalesInvoiceItem {
   creditApplied: number;
   balanceDue: number;
   paymentStatus: 'DRAFT' | 'UNPAID' | 'PARTIALLY_PAID' | 'PAID' | 'OVERPAID' | 'VOID';
+  notes?: string | null;
+  items?: Array<{
+    id: string;
+    itemKind: string;
+    description: string;
+    quantity: number;
+    unitPrice: number;
+    discountAmount: number;
+    taxRatePercent: number;
+    taxAmount: number;
+    lineTotal: number;
+  }>;
+  payments?: Array<{
+    id: string;
+    paymentNo: string;
+    paymentMethod: string;
+    amount: number;
+    paidAt: string;
+    referenceNo?: string | null;
+  }>;
 }
 
 export interface ServiceItem {

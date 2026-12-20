@@ -4,6 +4,7 @@ namespace App\Domains\CAL\Controllers;
 
 use App\Domains\CAL\Services\InpatientBillingService;
 use App\Domains\CAL\Services\OutboundMessagingService;
+use App\Domains\CRM\Services\CustomerLookupService;
 use App\Domains\IAM\Services\AuditLogger;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
@@ -1766,14 +1767,16 @@ class CalendarController extends Controller
                 'staffName' => $r->st_first ? trim("{$r->st_first} {$r->st_last}") : '-',
                 'durationMinutes' => (int) $r->duration_minutes,
                 'unitPrice' => (float) $r->unit_price,
+                'createdAt' => (string) ($r->created_at ?? ''),
             ]);
 
         $cartItems = DB::table('appointment_cart_items as aci')
+            ->leftJoin('products as p', 'p.id', '=', 'aci.product_id')
             ->leftJoin('product_location_stocks as pls', function ($j) use ($appt) {
                 $j->on('pls.product_id', '=', 'aci.product_id')->where('pls.location_id', '=', $appt->location_id);
             })
             ->where('aci.appointment_id', $appt->id)
-            ->select('aci.*', 'pls.qty_on_hand')
+            ->select('aci.*', 'p.short_name', 'p.rx_default_note', 'pls.qty_on_hand')
             ->orderBy('aci.created_at')
             ->get()
             ->map(fn ($r) => [
@@ -1782,12 +1785,15 @@ class CalendarController extends Controller
                 'serviceId' => $r->service_id,
                 'productId' => $r->product_id,
                 'description' => $r->description,
+                'shortName' => $r->short_name ?: null,
+                'rxDefaultNote' => $r->rx_default_note ?: null,
                 'quantity' => (float) $r->quantity,
                 'unitPrice' => (float) $r->unit_price,
                 'lineTotal' => round((float) $r->unit_price * (float) $r->quantity, 2),
                 'isPrescribed' => (bool) $r->is_prescribed,
                 'isDispensed' => (bool) $r->is_dispensed,
                 'stockQtyAtLocation' => $r->qty_on_hand !== null ? (float) $r->qty_on_hand : null,
+                'createdAt' => (string) ($r->created_at ?? ''),
             ]);
 
         $historicalCart = DB::table('appointment_cart_items as aci')
@@ -2056,6 +2062,8 @@ class CalendarController extends Controller
                     'leadDoctorId' => $appt->lead_doctor_id,
                     'leadDoctorName' => $appt->ld_first ? trim("{$appt->ld_first} {$appt->ld_last}") : '-',
                     'startAt' => Carbon::parse($appt->start_at)->toIso8601String(),
+                    'createdAt' => (string) ($appt->created_at ?? ''),
+                    'updatedAt' => (string) ($appt->updated_at ?? ''),
                     'status' => $appt->status,
                     'queueStage' => $appt->queue_stage,
                     'isConfirmed' => (bool) $appt->is_confirmed,
@@ -2538,6 +2546,58 @@ class CalendarController extends Controller
                     'colorHex' => $s->color_hex,
                 ]),
                 'staff' => $staff,
+                'registerPath' => '#/Daftar/' . strtolower($tenant->code),
+                'portalPath' => '#/Portal/' . strtolower($tenant->code),
+            ],
+        ]);
+    }
+
+    public function publicBookingVerifyOwner(Request $request, string $slug): JsonResponse
+    {
+        $resolved = $this->resolvePublicBookingTenant($slug);
+        if (! $resolved) {
+            return response()->json(['success' => false, 'error' => ['code' => 'PORTAL_DISABLED', 'message' => 'Portal booking online tidak ditemukan atau nonaktif']], 404);
+        }
+
+        $validated = $request->validate([
+            'contact' => ['required', 'string', 'max:150'],
+            'secret' => ['required', 'string', 'max:60'],
+        ]);
+
+        $tenant = $resolved['tenant'];
+        $customer = CustomerLookupService::verifyCustomerByContactAndSecret($tenant->id, $validated['contact'], $validated['secret']);
+        if (! $customer) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'INVALID_OWNER_CREDENTIALS', 'message' => 'Nomor WA/Email atau PIN Portal / Nomor Rekam Klien (ASSYA-...) tidak cocok.'],
+            ], 401);
+        }
+
+        $contacts = DB::table('customer_contacts')->where('customer_id', $customer->id)->get();
+        $pets = DB::table('customer_sub_accounts')
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer->id)
+            ->whereNull('deleted_at')
+            ->where('status', 'ACTIVE')
+            ->orderBy('name')
+            ->get(['id', 'name', 'species', 'breed'])
+            ->map(fn ($p) => [
+                'id' => $p->id,
+                'name' => $p->name,
+                'species' => $p->species ?? 'Kucing',
+                'breed' => $p->breed,
+            ])
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'customerId' => $customer->id,
+                'fullName' => trim("{$customer->first_name} {$customer->last_name}"),
+                'recordNumber' => $customer->record_number,
+                'phone' => $contacts->firstWhere('contact_type', 'PHONE')?->contact_value ?? '',
+                'email' => $contacts->firstWhere('contact_type', 'EMAIL')?->contact_value ?? '',
+                'pets' => $pets,
             ],
         ]);
     }
@@ -2555,14 +2615,50 @@ class CalendarController extends Controller
             'serviceId' => ['required', 'uuid'],
             'staffId' => ['nullable', 'uuid'],
             'startAt' => ['required', 'date'],
-            'firstName' => ['required', 'string', 'max:100'],
+            'existingCustomerId' => ['nullable', 'uuid'],
+            'verificationSecret' => ['nullable', 'string', 'max:60'],
+            'selectedSubAccountIds' => ['nullable', 'array', 'max:10'],
+            'selectedSubAccountIds.*' => ['uuid'],
+            'firstName' => ['required_without:existingCustomerId', 'nullable', 'string', 'max:100'],
             'lastName' => ['nullable', 'string', 'max:100'],
-            'phone' => ['required', 'string', 'max:40'],
+            'phone' => ['required_without:existingCustomerId', 'nullable', 'string', 'max:40'],
             'email' => ['nullable', 'email', 'max:255'],
-            'petName' => ['required', 'string', 'max:120'],
+            'petName' => ['nullable', 'string', 'max:120'],
             'species' => ['nullable', 'string', 'max:60'],
+            'newPets' => ['nullable', 'array', 'max:10'],
+            'newPets.*.name' => ['required_with:newPets', 'string', 'max:120'],
+            'newPets.*.species' => ['nullable', 'string', 'max:60'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
+
+        $verifiedExistingCustomer = null;
+        if (! empty($validated['existingCustomerId'])) {
+            $cand = DB::table('customers')
+                ->where('id', $validated['existingCustomerId'])
+                ->where('tenant_id', $tenant->id)
+                ->whereNull('deleted_at')
+                ->first();
+
+            if (! $cand || empty($validated['verificationSecret']) || ! CustomerLookupService::verifyCustomerSecret($cand, (string) $validated['verificationSecret'])) {
+                return response()->json([
+                    'success' => false,
+                    'error' => ['code' => 'UNAUTHORIZED_OWNER', 'message' => 'Verifikasi PIN / Nomor Rekam Klien tidak valid.'],
+                ], 401);
+            }
+            $verifiedExistingCustomer = $cand;
+        }
+
+        $selectedIdsInput = array_values(array_unique($validated['selectedSubAccountIds'] ?? []));
+        $newPetsInput = array_values(array_filter($validated['newPets'] ?? [], fn ($p) => ! empty(trim((string) ($p['name'] ?? '')))));
+        if (empty($selectedIdsInput) && empty($newPetsInput) && ! empty(trim((string) ($validated['petName'] ?? '')))) {
+            $newPetsInput = [['name' => trim((string) $validated['petName']), 'species' => $validated['species'] ?: 'Kucing']];
+        }
+        if (empty($selectedIdsInput) && empty($newPetsInput)) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'PET_REQUIRED', 'message' => 'Pilih minimal 1 hewan terdaftar atau isi nama hewan baru.'],
+            ], 422);
+        }
 
         $location = DB::table('locations')
             ->where('id', $validated['locationId'])
@@ -2576,8 +2672,12 @@ class CalendarController extends Controller
             ->whereNull('deleted_at')
             ->firstOrFail();
 
+        $durationMin = max(15, (int) ($service->duration_minutes ?: 30));
+        $totalBookingsCount = max(1, count($selectedIdsInput) + count($newPetsInput));
         $startAt = Carbon::parse($validated['startAt']);
-        $endAt = $startAt->copy()->addMinutes((int) ($service->duration_minutes ?: 30));
+        $batchEndAt = ! empty($validated['staffId'])
+            ? $startAt->copy()->addMinutes($durationMin * $totalBookingsCount)
+            : $startAt->copy()->addMinutes($durationMin);
 
         if (! empty($validated['staffId'])) {
             DB::table('staff_profiles')
@@ -2591,7 +2691,7 @@ class CalendarController extends Controller
                 ->whereNull('deleted_at')
                 ->whereNotIn('status', ['CANCELLED', 'REJECTED'])
                 ->where('staff_id', $validated['staffId'])
-                ->where('start_at', '<', $endAt)
+                ->where('start_at', '<', $batchEndAt)
                 ->where('end_at', '>', $startAt)
                 ->exists();
 
@@ -2603,133 +2703,181 @@ class CalendarController extends Controller
             }
         }
 
-        $apptId = (string) Str::uuid();
         $customerId = null;
-        $subAccountId = null;
+        $ownerDisplayName = '';
+        $createdApptIds = [];
+        $bookedPatients = [];
 
-        DB::transaction(function () use ($tenant, $location, $service, $validated, $startAt, $endAt, $apptId, &$customerId, &$subAccountId) {
-            $normalizedPhone = preg_replace('/\s+/', '', trim($validated['phone']));
-            $existingContact = DB::table('customer_contacts as cc')
-                ->join('customers as c', 'c.id', '=', 'cc.customer_id')
-                ->where('cc.tenant_id', $tenant->id)
-                ->whereNull('c.deleted_at')
-                ->where('cc.contact_type', 'PHONE')
-                ->where('cc.contact_value', $normalizedPhone)
-                ->select('cc.customer_id')
-                ->first();
-
-            if ($existingContact) {
-                $customerId = $existingContact->customer_id;
+        DB::transaction(function () use (
+            $tenant,
+            $location,
+            $service,
+            $validated,
+            $verifiedExistingCustomer,
+            $selectedIdsInput,
+            $newPetsInput,
+            $startAt,
+            $durationMin,
+            &$customerId,
+            &$ownerDisplayName,
+            &$createdApptIds,
+            &$bookedPatients
+        ) {
+            if ($verifiedExistingCustomer) {
+                $customerId = $verifiedExistingCustomer->id;
+                $ownerDisplayName = trim("{$verifiedExistingCustomer->first_name} {$verifiedExistingCustomer->last_name}");
             } else {
-                $customerId = (string) Str::uuid();
-                DB::table('customers')->insert([
-                    'id' => $customerId,
-                    'tenant_id' => $tenant->id,
-                    'branch_location_id' => $location->id,
-                    'record_number' => 'OL-' . strtoupper(Str::random(6)),
-                    'customer_type' => 'INDIVIDUAL',
-                    'first_name' => $validated['firstName'],
-                    'last_name' => $validated['lastName'] ?? '',
-                    'joined_at' => now()->toDateString(),
-                    'status' => 'ACTIVE',
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+                $normalizedPhone = CustomerLookupService::normalizePhone((string) ($validated['phone'] ?? ''));
+                $existingByPhone = CustomerLookupService::findActiveCustomerByPhone($tenant->id, (string) ($validated['phone'] ?? ''));
+                if ($existingByPhone) {
+                    $customerId = $existingByPhone->id;
+                    $ownerDisplayName = trim("{$existingByPhone->first_name} {$existingByPhone->last_name}");
+                } else {
+                    $customerId = (string) Str::uuid();
+                    $firstName = trim((string) ($validated['firstName'] ?? 'Klien'));
+                    $lastName = trim((string) ($validated['lastName'] ?? ''));
+                    $ownerDisplayName = trim("{$firstName} {$lastName}");
 
-                DB::table('customer_contacts')->insert([
-                    'id' => (string) Str::uuid(),
-                    'tenant_id' => $tenant->id,
-                    'customer_id' => $customerId,
-                    'contact_type' => 'PHONE',
-                    'label' => 'PRIMARY',
-                    'contact_value' => $normalizedPhone,
-                    'is_primary' => true,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+                    DB::table('customers')->insert([
+                        'id' => $customerId,
+                        'tenant_id' => $tenant->id,
+                        'branch_location_id' => $location->id,
+                        'record_number' => 'OL-' . strtoupper(Str::random(6)),
+                        'customer_type' => 'INDIVIDUAL',
+                        'first_name' => $firstName,
+                        'last_name' => $lastName,
+                        'joined_at' => now()->toDateString(),
+                        'status' => 'ACTIVE',
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
 
-                if (! empty($validated['email'])) {
                     DB::table('customer_contacts')->insert([
                         'id' => (string) Str::uuid(),
                         'tenant_id' => $tenant->id,
                         'customer_id' => $customerId,
-                        'contact_type' => 'EMAIL',
+                        'contact_type' => 'PHONE',
                         'label' => 'PRIMARY',
-                        'contact_value' => strtolower(trim($validated['email'])),
+                        'contact_value' => $normalizedPhone,
                         'is_primary' => true,
                         'created_at' => now(),
                         'updated_at' => now(),
                     ]);
-                }
 
-                DB::table('customer_credit_balances')->insert([
-                    'id' => (string) Str::uuid(),
-                    'tenant_id' => $tenant->id,
-                    'customer_id' => $customerId,
-                    'balance_amount' => 0,
-                    'updated_at' => now(),
-                ]);
+                    if (! empty($validated['email'])) {
+                        DB::table('customer_contacts')->insert([
+                            'id' => (string) Str::uuid(),
+                            'tenant_id' => $tenant->id,
+                            'customer_id' => $customerId,
+                            'contact_type' => 'EMAIL',
+                            'label' => 'PRIMARY',
+                            'contact_value' => strtolower(trim((string) $validated['email'])),
+                            'is_primary' => true,
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
+                    }
+
+                    DB::table('customer_credit_balances')->insert([
+                        'id' => (string) Str::uuid(),
+                        'tenant_id' => $tenant->id,
+                        'customer_id' => $customerId,
+                        'balance_amount' => 0,
+                        'updated_at' => now(),
+                    ]);
+                }
             }
 
-            $existingPet = DB::table('customer_sub_accounts')
-                ->where('tenant_id', $tenant->id)
-                ->where('customer_id', $customerId)
-                ->whereNull('deleted_at')
-                ->whereRaw('LOWER(name) = ?', [strtolower(trim($validated['petName']))])
-                ->first();
+            $targetSubIds = [];
+            if (! empty($selectedIdsInput)) {
+                $validOwned = DB::table('customer_sub_accounts')
+                    ->where('tenant_id', $tenant->id)
+                    ->where('customer_id', $customerId)
+                    ->whereNull('deleted_at')
+                    ->whereIn('id', $selectedIdsInput)
+                    ->get(['id', 'name', 'species']);
+                foreach ($validOwned as $vp) {
+                    $targetSubIds[] = ['id' => $vp->id, 'name' => $vp->name, 'species' => $vp->species ?? 'Kucing'];
+                }
+            }
 
-            if ($existingPet) {
-                $subAccountId = $existingPet->id;
-            } else {
-                $subAccountId = (string) Str::uuid();
-                DB::table('customer_sub_accounts')->insert([
-                    'id' => $subAccountId,
+            foreach ($newPetsInput as $np) {
+                $pName = trim((string) ($np['name'] ?? ''));
+                if ($pName === '') {
+                    continue;
+                }
+                $existingPet = DB::table('customer_sub_accounts')
+                    ->where('tenant_id', $tenant->id)
+                    ->where('customer_id', $customerId)
+                    ->whereNull('deleted_at')
+                    ->whereRaw('LOWER(name) = ?', [strtolower($pName)])
+                    ->first();
+                if ($existingPet) {
+                    $targetSubIds[] = ['id' => $existingPet->id, 'name' => $existingPet->name, 'species' => $existingPet->species ?? 'Kucing'];
+                } else {
+                    $newSubId = (string) Str::uuid();
+                    $sp = $np['species'] ?: 'Kucing';
+                    DB::table('customer_sub_accounts')->insert([
+                        'id' => $newSubId,
+                        'tenant_id' => $tenant->id,
+                        'customer_id' => $customerId,
+                        'sub_account_code' => 'PET-' . strtoupper(Str::random(5)),
+                        'name' => $pName,
+                        'subject_kind' => 'PET',
+                        'species' => $sp,
+                        'gender' => 'UNKNOWN',
+                        'status' => 'ACTIVE',
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                    $targetSubIds[] = ['id' => $newSubId, 'name' => $pName, 'species' => $sp];
+                }
+            }
+
+            foreach ($targetSubIds as $idx => $petInfo) {
+                $apptId = (string) Str::uuid();
+                $slotStart = ! empty($validated['staffId'])
+                    ? $startAt->copy()->addMinutes($idx * $durationMin)
+                    : $startAt->copy();
+                $slotEnd = $slotStart->copy()->addMinutes($durationMin);
+
+                DB::table('appointments')->insert([
+                    'id' => $apptId,
                     'tenant_id' => $tenant->id,
+                    'location_id' => $location->id,
                     'customer_id' => $customerId,
-                    'sub_account_code' => 'PET-' . strtoupper(Str::random(5)),
-                    'name' => $validated['petName'],
-                    'subject_kind' => 'PET',
-                    'species' => $validated['species'] ?: 'Kucing',
-                    'gender' => 'UNKNOWN',
-                    'status' => 'ACTIVE',
+                    'sub_account_id' => $petInfo['id'],
+                    'service_id' => $service->id,
+                    'staff_id' => $validated['staffId'] ?? null,
+                    'event_type' => 'APPOINTMENT',
+                    'status' => 'CONFIRMED',
+                    'queue_stage' => 'ONLINE',
+                    'is_confirmed' => false,
+                    'is_walk_in' => false,
+                    'start_at' => $slotStart,
+                    'end_at' => $slotEnd,
+                    'buffer_before_min' => $service->buffer_before_minutes ?? 0,
+                    'buffer_after_min' => $service->buffer_after_minutes ?? 0,
+                    'external_source' => 'ONLINE_PORTAL',
+                    'notes' => $validated['notes'] ?? null,
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);
+
+                DB::table('appointment_services')->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $tenant->id,
+                    'appointment_id' => $apptId,
+                    'service_id' => $service->id,
+                    'staff_id' => $validated['staffId'] ?? null,
+                    'duration_minutes' => $service->duration_minutes ?? 30,
+                    'unit_price' => $service->base_price ?? 0,
+                    'created_at' => now(),
+                ]);
+
+                $createdApptIds[] = $apptId;
+                $bookedPatients[] = $petInfo['name'];
             }
-
-            DB::table('appointments')->insert([
-                'id' => $apptId,
-                'tenant_id' => $tenant->id,
-                'location_id' => $location->id,
-                'customer_id' => $customerId,
-                'sub_account_id' => $subAccountId,
-                'service_id' => $service->id,
-                'staff_id' => $validated['staffId'] ?? null,
-                'event_type' => 'APPOINTMENT',
-                'status' => 'CONFIRMED',
-                'queue_stage' => 'ONLINE',
-                'is_confirmed' => false,
-                'is_walk_in' => false,
-                'start_at' => $startAt,
-                'end_at' => $endAt,
-                'buffer_before_min' => $service->buffer_before_minutes ?? 0,
-                'buffer_after_min' => $service->buffer_after_minutes ?? 0,
-                'external_source' => 'ONLINE_PORTAL',
-                'notes' => $validated['notes'] ?? null,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
-            DB::table('appointment_services')->insert([
-                'id' => (string) Str::uuid(),
-                'tenant_id' => $tenant->id,
-                'appointment_id' => $apptId,
-                'service_id' => $service->id,
-                'staff_id' => $validated['staffId'] ?? null,
-                'duration_minutes' => $service->duration_minutes ?? 30,
-                'unit_price' => $service->base_price ?? 0,
-                'created_at' => now(),
-            ]);
 
             $recipientUserIds = DB::table('users')
                 ->where('tenant_id', $tenant->id)
@@ -2737,14 +2885,16 @@ class CalendarController extends Controller
                 ->whereNull('deleted_at')
                 ->limit(5)
                 ->pluck('id');
+            $firstApptId = $createdApptIds[0] ?? '';
+            $patientSummary = implode(', ', $bookedPatients);
             foreach ($recipientUserIds as $uid) {
                 DB::table('notifications')->insert([
                     'id' => (string) Str::uuid(),
                     'tenant_id' => $tenant->id,
                     'recipient_user_id' => $uid,
                     'title' => 'Booking Online Baru',
-                    'body' => "{$validated['firstName']} ({$validated['petName']}) memesan {$service->name} pada {$startAt->format('d M Y H:i')}.",
-                    'link_path' => "#/Calendar/BookingOverview/{$apptId}",
+                    'body' => "{$ownerDisplayName} ({$patientSummary}) memesan {$service->name} pada {$startAt->format('d M Y H:i')}.",
+                    'link_path' => "#/Calendar/BookingOverview/{$firstApptId}",
                     'is_read' => false,
                     'created_at' => now(),
                 ]);
@@ -2754,17 +2904,75 @@ class CalendarController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
-                'appointmentId' => $apptId,
+                'appointmentId' => $createdApptIds[0] ?? null,
+                'appointmentIds' => $createdApptIds,
                 'customerId' => $customerId,
-                'subAccountId' => $subAccountId,
                 'queueStage' => 'ONLINE',
                 'isConfirmed' => false,
                 'locationName' => $location->name,
                 'serviceName' => $service->name,
-                'patientName' => $validated['petName'],
+                'patientName' => implode(', ', $bookedPatients),
+                'patientNames' => $bookedPatients,
                 'startAt' => $startAt->toIso8601String(),
             ],
         ], 201);
+    }
+
+    public function exportBookingEmail(Request $request, string $appointmentId, OutboundMessagingService $messaging): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'toEmail' => ['required', 'email', 'max:255'],
+            'subject' => ['nullable', 'string', 'max:180'],
+            'textSummary' => ['required', 'string', 'max:50000'],
+        ]);
+
+        $appt = DB::table('appointments')
+            ->where('id', $appointmentId)
+            ->where('tenant_id', $ctx['tenantId'])
+            ->whereNull('deleted_at')
+            ->firstOrFail();
+
+        $subject = trim((string) ($validated['subject'] ?? '')) ?: 'Ringkasan Booking & Rawat Inap';
+        $dispatch = $messaging->dispatch(
+            $ctx['tenantId'],
+            'EMAIL',
+            $appt->customer_id,
+            $subject,
+            $validated['textSummary'],
+            strtolower(trim($validated['toEmail']))
+        );
+
+        AuditLogger::record(
+            $ctx['tenantId'],
+            $ctx['userId'],
+            'CAL',
+            'appointments',
+            $appt->id,
+            'BOOKING_EXPORT_EMAILED',
+            null,
+            ['toEmail' => strtolower(trim($validated['toEmail'])), 'status' => $dispatch['status']],
+            $request
+        );
+
+        if (($dispatch['status'] ?? '') !== 'SENT') {
+            return response()->json([
+                'success' => false,
+                'error' => [
+                    'code' => 'EMAIL_EXPORT_FAILED',
+                    'message' => $dispatch['error'] ?: 'Channel EMAIL belum dikonfigurasi pada Pusat Pesan → Konfigurasi Channel.',
+                ],
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'sent' => true,
+                'recipient' => $dispatch['recipientAddr'],
+                'externalId' => $dispatch['externalId'],
+            ],
+        ]);
     }
 
     /**

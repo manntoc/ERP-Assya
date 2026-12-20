@@ -4,6 +4,7 @@ namespace App\Domains\CRM\Controllers;
 
 use App\Domains\CAL\Controllers\InpatientCareController;
 use App\Domains\CAL\Controllers\VetClinicalController;
+use App\Domains\CRM\Services\CustomerLookupService;
 use App\Domains\IAM\Services\AuditLogger;
 use App\Domains\IAM\Services\JwtService;
 use App\Http\Controllers\Controller;
@@ -90,6 +91,7 @@ class OwnerPortalController extends Controller
                     'addressLine' => $tenant->address_line ?? null,
                 ],
                 'bookingPath' => '#/Booking/' . strtolower($tenant->code),
+                'registerPath' => '#/Daftar/' . strtolower($tenant->code),
             ],
         ]);
     }
@@ -121,45 +123,11 @@ class OwnerPortalController extends Controller
                 ->where('portal_access_token', trim($validated['accessToken']))
                 ->first();
         } elseif (! empty($validated['contact']) && ! empty($validated['secret'])) {
-            $rawContact = trim($validated['contact']);
-            $digits = preg_replace('/\D+/', '', $rawContact);
-            $phoneCandidates = array_values(array_filter(array_unique([
-                $rawContact,
-                $digits,
-                str_starts_with($digits, '62') ? ('0' . substr($digits, 2)) : null,
-                str_starts_with($digits, '0') ? ('62' . substr($digits, 1)) : null,
-            ])));
-
-            $matchedIds = DB::table('customer_contacts')
-                ->where('tenant_id', $tenant->id)
-                ->where(function ($q) use ($rawContact, $phoneCandidates) {
-                    $q->whereIn('contact_value', $phoneCandidates)
-                        ->orWhereRaw('LOWER(contact_value) = ?', [strtolower($rawContact)]);
-                })
-                ->pluck('customer_id')
-                ->unique()
-                ->all();
-
-            if (! empty($matchedIds)) {
-                $candidates = DB::table('customers')
-                    ->where('tenant_id', $tenant->id)
-                    ->whereNull('deleted_at')
-                    ->whereIn('id', $matchedIds)
-                    ->get();
-
-                $secret = trim($validated['secret']);
-                foreach ($candidates as $cand) {
-                    if (! empty($cand->portal_pin_hash)) {
-                        if (Hash::check($secret, $cand->portal_pin_hash)) {
-                            $customer = $cand;
-                            break;
-                        }
-                    } elseif (strcasecmp($secret, (string) $cand->record_number) === 0) {
-                        $customer = $cand;
-                        break;
-                    }
-                }
-            }
+            $customer = CustomerLookupService::verifyCustomerByContactAndSecret(
+                $tenant->id,
+                (string) $validated['contact'],
+                (string) $validated['secret'],
+            );
         }
 
         if (! $customer) {

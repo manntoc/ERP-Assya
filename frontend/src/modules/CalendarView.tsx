@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import type { AppointmentItem, ClinicBranding, CustomerItem, LocationItem, ProductItem, ServiceItem, StaffItem } from '../types/erp';
 import { ClinicLetterhead } from '../components/ClinicLetterhead';
+import { BookingExportModal } from '../components/BookingExportModal';
 import { EditBookingModal, type EditBookingSeed } from '../components/EditBookingModal';
 import { InpatientCalculatorsPanel } from '../components/InpatientCalculatorsPanel';
 import { InpatientDischargeModal, type DischargeSummaryRecord } from '../components/InpatientDischargeModal';
@@ -157,6 +158,7 @@ interface BookingOverviewData {
     leadDoctorId: string | null;
     leadDoctorName: string;
     startAt: string;
+    createdAt?: string;
     status: string;
     queueStage: QueueLane;
     isConfirmed?: boolean;
@@ -182,8 +184,8 @@ interface BookingOverviewData {
     linkedInvoiceNo: string | null;
     linkedInvoiceStatus: string | null;
   };
-  services: Array<{ id: string; serviceId: string; serviceName: string; colorHex: string; staffName: string; durationMinutes: number; unitPrice: number }>;
-  cartItems: Array<{ id: string; itemKind: 'SERVICE' | 'PRODUCT'; description: string; quantity: number; unitPrice: number; lineTotal: number; isPrescribed: boolean; isDispensed: boolean; stockQtyAtLocation: number | null }>;
+  services: Array<{ id: string; serviceId: string; serviceName: string; colorHex: string; staffName: string; durationMinutes: number; unitPrice: number; createdAt?: string }>;
+  cartItems: Array<{ id: string; itemKind: 'SERVICE' | 'PRODUCT'; description: string; shortName?: string | null; rxDefaultNote?: string | null; quantity: number; unitPrice: number; lineTotal: number; isPrescribed: boolean; isDispensed: boolean; stockQtyAtLocation: number | null; createdAt?: string }>;
   historicalCart: Array<{ id: string; itemKind: 'SERVICE' | 'PRODUCT'; serviceId: string | null; productId: string | null; description: string; quantity: number; unitPrice: number; isPrescribed: boolean; patientName: string | null; date: string }>;
   vitals: Array<{ id: string; temperatureC: number | null; weightKg: number | null; behavior: string | null; bcsScore: number | null; bloodGlucose: number | null; mapBp: number | null; crtSec: number | null; heartRateBpm: number | null; mucousMembrane: string | null; spo2Percent: number | null; respiratoryRateBpm: number | null; recordedAt: string }>;
   vitalComparison: Array<{ key: string; title: string; unit: string; latest: string | number | null; previous: string | number | null; change: number | null; recordedAt: string | null }>;
@@ -201,7 +203,7 @@ interface BookingOverviewData {
   cageTransfers?: Array<{ id: string; fromCageName: string | null; toCageName: string; toWardZone: string; reason: string | null; transferredAt: string }>;
   depositAlert?: { runningBill: number; depositBalance: number; estimatedCostCeiling: number | null; uncoveredAmount: number; remainingDeposit: number; alertLevel: 'SAFE' | 'DEPOSIT_LOW' | 'DEPOSIT_DEFICIT' | 'OVER_CEILING' };
   vaccinations?: Array<{ id: string; vaccine_name: string; record_kind: string; administered_date: string; next_due_date: string | null }>;
-  medicalAttachments?: Array<{ id: string; category: string; title: string; fileUrl: string }>;
+  medicalAttachments?: Array<{ id: string; category: string; title: string; fileUrl: string; mimeType?: string | null }>;
   clientContext: {
     customerId: string;
     customerName: string;
@@ -329,6 +331,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [subSearch, setSubSearch] = useState('');
   const [vitalModalState, setVitalModalState] = useState<{ mode: 'CHART' | 'BULK'; metricKey?: string } | null>(null);
   const [rxSlipItems, setRxSlipItems] = useState<RxSlipItem[] | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [overviewMoreOpen, setOverviewMoreOpen] = useState(false);
   const [editBookingSeed, setEditBookingSeed] = useState<EditBookingSeed | null>(null);
   const [switchSubModalOpen, setSwitchSubModalOpen] = useState(false);
@@ -1487,6 +1490,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       >
                         Slip Resep Obat
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOverviewMoreOpen(false);
+                          setExportModalOpen(true);
+                        }}
+                        className="block w-full px-3 py-1.5 hover:bg-slate-50 text-teal-800 font-semibold"
+                      >
+                        Ekspor / Cetak
+                      </button>
                     </div>
                   )}
                 </div>
@@ -2469,6 +2482,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             }
             if (onRefresh) await onRefresh();
           }}
+        />
+      )}
+
+      {exportModalOpen && overviewData && (
+        <BookingExportModal
+          overview={overviewData}
+          clinicBranding={clinicBranding}
+          liveConnected={liveConnected}
+          onClose={() => setExportModalOpen(false)}
         />
       )}
 
