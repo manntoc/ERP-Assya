@@ -4,6 +4,7 @@ import type { LocationItem, ServiceItem } from '../types/erp';
 import { KrelosesToolbar } from '../components/KrelosesToolbar';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface ServicesViewProps {
   services: ServiceItem[];
@@ -67,7 +68,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
   const [svcTemplates, setSvcTemplates] = useState<ServiceTemplateRow[]>([]);
   const [tplForm, setTplForm] = useState({ name: '', serviceId: '', categoryId: '', fieldsText: 'Berat Badan, Suhu Tubuh, Keluhan Utama' });
 
-  const loadSubmodules = async () => {
+  const loadSubmodules = async (listsOnly = false) => {
     if (!liveConnected) return;
     const [cats, pols, tps, subs, csubs, slocs, stpls, custs, prds, st] = await Promise.all([
       api.get<CategoryRow[]>('/service-categories'),
@@ -79,7 +80,9 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
       api.get<ServiceTemplateRow[]>('/service-templates'),
       api.get<SimpleRef[]>('/customers').catch(() => [] as SimpleRef[]),
       api.get<SimpleRef[]>('/products').catch(() => [] as SimpleRef[]),
-      api.get<{ default_buffer_before_min?: number; default_buffer_after_min?: number; enforce_gap_between_bookings?: boolean; default_initial_status?: string } | null>('/service-settings'),
+      listsOnly
+        ? Promise.resolve(null)
+        : api.get<{ default_buffer_before_min?: number; default_buffer_after_min?: number; enforce_gap_between_bookings?: boolean; default_initial_status?: string } | null>('/service-settings'),
     ]);
     setCategories(cats);
     setPolicies(pols);
@@ -90,7 +93,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
     setSvcTemplates(stpls);
     setCustomerOptions(custs);
     setProductOptions(prds);
-    if (st) {
+    if (!listsOnly && st) {
       setSvcSettings({
         defaultBufferBeforeMin: st.default_buffer_before_min ?? 5,
         defaultBufferAfterMin: st.default_buffer_after_min ?? 10,
@@ -103,6 +106,8 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ services, locations,
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  useRealtimePoll(() => loadSubmodules(true), 20000, liveConnected);
 
   useEffect(() => {
     if (quickAction === 'CREATE_SERVICE') {

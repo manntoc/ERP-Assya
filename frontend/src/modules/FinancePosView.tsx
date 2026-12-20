@@ -4,6 +4,7 @@ import type { ClinicBranding, CustomerItem, LocationItem, ProductItem, SalesInvo
 import { ClinicLetterhead } from '../components/ClinicLetterhead';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface FinancePosViewProps {
   invoices: SalesInvoiceItem[];
@@ -115,6 +116,55 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  const refreshActiveFinanceSlice = async () => {
+    if (!liveConnected) return;
+    switch (tab) {
+      case 'quotations':
+        setQuotations(await api.get<QuoteRow[]>('/quotations'));
+        break;
+      case 'creditNotes':
+        setCreditNotes(await api.get<CnRow[]>('/credit-notes'));
+        break;
+      case 'refunds':
+        setRefunds(await api.get<RefundRow[]>('/refunds'));
+        break;
+      case 'expenses':
+        setExpenses(await api.get<ExpenseRow[]>('/expenses'));
+        break;
+      case 'commissions': {
+        const [crules, cledg] = await Promise.all([
+          api.get<CommissionRuleRow[]>('/commissions/rules'),
+          api.get<CommissionLedgerRow[]>('/commissions/ledger'),
+        ]);
+        setCommissionRules(crules);
+        setCommissionLedger(cledg);
+        break;
+      }
+      case 'accounting': {
+        const [acomps, aexps] = await Promise.all([
+          api.get<AccountingCompanyRow[]>('/accounting/companies'),
+          api.get<AccountingExportRow[]>('/accounting/exports'),
+        ]);
+        setAccountingCompanies(acomps);
+        setAccountingExports(aexps);
+        break;
+      }
+      case 'taxes': {
+        const [txs, tmaps] = await Promise.all([
+          api.get<TaxRow[]>('/tax-rates'),
+          api.get<TaxMappingRow[]>('/tax-mappings'),
+        ]);
+        setTaxes(txs);
+        setTaxMappings(tmaps);
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  useRealtimePoll(() => refreshActiveFinanceSlice(), 15000, liveConnected && tab !== 'invoices');
 
   useEffect(() => {
     if (quickAction === 'CREATE_INVOICE') {

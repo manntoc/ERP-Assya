@@ -3,6 +3,7 @@ import { ArrowDownRight, ArrowUpRight, BookOpen, CalendarClock, Sparkles, Trash2
 import type { AppointmentItem, DashboardOverviewData, NavModuleKey } from '../types/erp';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface DashboardViewProps {
   data: DashboardOverviewData;
@@ -61,6 +62,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ data, appointments
   useEffect(() => {
     void loadDashboardFeeds();
   }, [liveConnected]);
+
+  useRealtimePoll(() => loadDashboardFeeds(), 25000, liveConnected);
 
   const maxBarValue = Math.max(
     1,
@@ -381,7 +384,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ data, appointments
                 </button>
               </div>
             ))}
-            {([
+            {learningItems.length === 0 && ([
               { title: 'Alur Antrean Real-Time & Check-In', category: 'Operasional', type: 'LIVE MODULE', mod: 'queue' as NavModuleKey },
               { title: 'Manajemen Batch FEFO & Stok Kedaluwarsa', category: 'Inventaris', type: 'LIVE MODULE', mod: 'products' as NavModuleKey },
               { title: 'Tanda Tangan Digital Resep Psikotropika', category: 'Kepatuhan Klinis', type: 'LIVE MODULE', mod: 'products' as NavModuleKey },
@@ -494,30 +497,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ data, appointments
                 <p className="mt-1 text-sm text-slate-600">{art.summary || '-'}</p>
               </div>
             ))}
-            <div
-              className="rounded-2xl border p-5"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-            >
-              <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-700">
-                <Sparkles className="h-3.5 w-3.5" /> Fitur Baru
-              </div>
-              <h3 className="font-semibold">Live Queue Board &amp; Mode TV Ruang Tunggu</h3>
-              <p className="mt-1 text-sm text-slate-600">
-                Papan antrean kini mendukung pemanggilan real-time per poli serta sinkronisasi otomatis saat pasien check-in di kalender.
-              </p>
-            </div>
-            <div
-              className="rounded-2xl border p-5"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-            >
-              <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                Perbaikan &amp; Peningkatan
-              </div>
-              <h3 className="font-semibold">Pelacakan Batch FEFO &amp; Kesiapan SATUSEHAT</h3>
-              <p className="mt-1 text-sm text-slate-600">
-                Pengeluaran obat kini otomatis memilih batch dengan tanggal kedaluwarsa terdekat dan mencatat buku besar stok permanen.
-              </p>
-            </div>
+            {announcements.length === 0 && articles.length === 0 && (
+              <>
+                <div
+                  className="rounded-2xl border p-5"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
+                >
+                  <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-700">
+                    <Sparkles className="h-3.5 w-3.5" /> Fitur Baru
+                  </div>
+                  <h3 className="font-semibold">Live Queue Board &amp; Mode TV Ruang Tunggu</h3>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Papan antrean kini mendukung pemanggilan real-time per poli serta sinkronisasi otomatis saat pasien check-in di kalender.
+                  </p>
+                </div>
+                <div
+                  className="rounded-2xl border p-5"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
+                >
+                  <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                    Perbaikan &amp; Peningkatan
+                  </div>
+                  <h3 className="font-semibold">Pelacakan Batch FEFO &amp; Kesiapan SATUSEHAT</h3>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Pengeluaran obat kini otomatis memilih batch dengan tanggal kedaluwarsa terdekat dan mencatat buku besar stok permanen.
+                  </p>
+                </div>
+              </>
+            )}
           </div>
           {liveConnected && (
             <form

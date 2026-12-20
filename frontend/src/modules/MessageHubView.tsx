@@ -3,6 +3,7 @@ import { FileCode2, Inbox, Mail, Plus, Send, Settings2, Star, Tag, Trash2 } from
 import type { CustomerItem } from '../types/erp';
 import { api } from '../services/api';
 import { StatusPill } from '../components/StatusPill';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface MessageHubViewProps {
   customers: CustomerItem[];
@@ -100,6 +101,8 @@ export const MessageHubView: React.FC<MessageHubViewProps> = ({ customers, liveC
     void loadThreads(folder);
     void loadTemplatesAndChannels();
   }, [folder, liveConnected]);
+
+  useRealtimePoll(() => loadThreads(folder), 10000, liveConnected && hubTab === 'inbox');
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();

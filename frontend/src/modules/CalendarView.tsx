@@ -44,6 +44,8 @@ import {
 import type { AppointmentItem, ClinicBranding, CustomerItem, LocationItem, ProductItem, ServiceItem, StaffItem } from '../types/erp';
 import { ClinicLetterhead } from '../components/ClinicLetterhead';
 import { BookingExportModal } from '../components/BookingExportModal';
+import { CameraMultiMediaPicker, DailyReportMediaGallery, type DailyReportMediaItem } from '../components/CameraMultiMediaPicker';
+import { DailyReportFormattedBody, type DailyReportFormattedSection } from '../components/DailyReportFormattedBody';
 import { EditBookingModal, type EditBookingSeed } from '../components/EditBookingModal';
 import { InpatientCalculatorsPanel } from '../components/InpatientCalculatorsPanel';
 import { InpatientDischargeModal, type DischargeSummaryRecord } from '../components/InpatientDischargeModal';
@@ -57,6 +59,7 @@ import { VitalTrendAndBulkModal } from '../components/VitalTrendAndBulkModal';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
 import { api } from '../services/api';
 import { setHashRoute, type ParsedRoute } from '../utils/deepLink';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface CalendarViewProps {
   appointments: AppointmentItem[];
@@ -198,7 +201,27 @@ interface BookingOverviewData {
   inpatientLogs?: Array<{ id: string; standingOrderId?: string | null; scheduledAt: string; category: string; instruction: string; dosageNotes: string | null; temperatureC: number | null; weightKg: number | null; heartRateBpm: number | null; respRateBpm: number | null; appetiteStatus: string | null; eliminationNotes: string | null; clinicalNotes: string | null; billableKind?: 'PRODUCT' | 'SERVICE' | null; productName?: string | null; serviceName?: string | null; billableQty?: number; billedCartItemId?: string | null; taskStatus: string; completedByName: string | null; completedAt: string | null }>;
   standingOrders?: Array<{ id: string; category: string; instruction: string; dosageNotes: string | null; intervalHours: number; totalDoses: number; startAt: string; status: 'ACTIVE' | 'COMPLETED' | 'STOPPED'; billableKind: 'PRODUCT' | 'SERVICE' | null; productName: string | null; serviceName: string | null; billableQty: number; prescribedByName: string | null; doneCount: number; totalLogCount: number }>;
   shiftHandovers?: Array<{ id: string; handoverDate: string; shiftName: 'PAGI' | 'SIANG' | 'MALAM'; situation: string; background: string | null; assessment: string | null; recommendation: string; outgoingStaffName: string | null; acknowledgedByName: string | null; acknowledgedAt: string | null; createdAt: string }>;
-  dailyReports?: Array<{ id: string; reportDate: string; reportPeriod: 'PAGI' | 'SORE'; moodStatus: string; appetiteStatus: string; temperatureC: number | null; weightKg: number | null; summaryText: string; photoUrl: string | null; sentViaWhatsapp: boolean; authorName: string | null; createdAt: string }>;
+  dailyReports?: Array<{
+    id: string;
+    reportDate: string;
+    reportPeriod: 'PAGI' | 'SORE' | 'MALAM';
+    moodStatus: string;
+    appetiteStatus: string;
+    temperatureC: number | null;
+    weightKg: number | null;
+    summaryText: string;
+    formattedGreeting?: string | null;
+    formattedIntro?: string | null;
+    formattedSections?: DailyReportFormattedSection[] | null;
+    formattedClosing?: string | null;
+    formattedText?: string | null;
+    aiModelUsed?: string | null;
+    photoUrl: string | null;
+    mediaItems?: DailyReportMediaItem[];
+    sentViaWhatsapp: boolean;
+    authorName: string | null;
+    createdAt: string;
+  }>;
   dischargeSummary?: DischargeSummaryRecord | null;
   cageTransfers?: Array<{ id: string; fromCageName: string | null; toCageName: string; toWardZone: string; reason: string | null; transferredAt: string }>;
   depositAlert?: { runningBill: number; depositBalance: number; estimatedCostCeiling: number | null; uncoveredAmount: number; remainingDeposit: number; alertLevel: 'SAFE' | 'DEPOSIT_LOW' | 'DEPOSIT_DEFICIT' | 'OVER_CEILING' };
@@ -395,7 +418,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     sendWhatsApp: true,
     includeRunningBill: true,
   });
-  const [dailyPhotoFile, setDailyPhotoFile] = useState<File | null>(null);
+  const [dailyMediaFiles, setDailyMediaFiles] = useState<File[]>([]);
+  const [dailySubmitting, setDailySubmitting] = useState(false);
+  const [dailyReportFeedback, setDailyReportFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
+  const [obsError, setObsError] = useState<string | null>(null);
   const [dischargeModalTarget, setDischargeModalTarget] = useState<{
     bookingId: string;
     patientName: string;
@@ -578,6 +604,28 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   useEffect(() => {
     void loadPatientQueue();
   }, [liveConnected, pqTab, pqDateFilter, pqOffsiteFilter, pqStaffId, pqLeadDoctorId, pqFacilityId, pqSearch, appointments.length]);
+
+  useRealtimePoll(
+    () => loadPatientQueue(),
+    10000,
+    liveConnected && tab === 'patientQueue' && !overviewData,
+  );
+
+  useRealtimePoll(
+    async () => {
+      if (!overviewData?.booking.id) return;
+      const res = await api.get<BookingOverviewData>(`/appointments/${overviewData.booking.id}/overview`);
+      setOverviewData(res);
+    },
+    12000,
+    liveConnected && Boolean(overviewData?.booking.id),
+  );
+
+  useRealtimePoll(
+    () => loadSubmodules(),
+    15000,
+    liveConnected && (tab === 'waitlist' || tab === 'soap'),
+  );
 
   const handleQueueTransition = async (appointmentId: string, action: string, extra?: Record<string, unknown>) => {
     if (!liveConnected) return;
@@ -1839,22 +1887,28 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
-                        await api.post(`/appointments/${overviewData.booking.id}/inpatient-logs`, {
-                          ...obsForm,
-                          temperatureC: obsForm.temperatureC ? Number(obsForm.temperatureC) : null,
-                          weightKg: obsForm.weightKg ? Number(obsForm.weightKg) : null,
-                          billableKind: obsForm.billableKind || null,
-                          productId: obsForm.billableKind === 'PRODUCT' ? (obsForm.productId || products[0]?.id || null) : null,
-                          serviceId: obsForm.billableKind === 'SERVICE' ? (obsForm.serviceId || services[0]?.id || null) : null,
-                          billableQty: Number(obsForm.billableQty || 1),
-                          autoBillOnDone: obsForm.autoBillOnDone,
-                        });
-                        setObsForm({ ...obsForm, instruction: '', dosageNotes: '', temperatureC: '', weightKg: '', eliminationNotes: '', billableKind: '' });
-                        await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                        setObsError(null);
+                        try {
+                          await api.post(`/appointments/${overviewData.booking.id}/inpatient-logs`, {
+                            ...obsForm,
+                            temperatureC: obsForm.temperatureC.trim() ? Number(obsForm.temperatureC) : null,
+                            weightKg: obsForm.weightKg.trim() ? Number(obsForm.weightKg) : null,
+                            billableKind: obsForm.billableKind || null,
+                            productId: obsForm.billableKind === 'PRODUCT' ? (obsForm.productId || products[0]?.id || null) : null,
+                            serviceId: obsForm.billableKind === 'SERVICE' ? (obsForm.serviceId || services[0]?.id || null) : null,
+                            billableQty: Number(obsForm.billableQty || 1),
+                            autoBillOnDone: obsForm.autoBillOnDone,
+                          });
+                          setObsForm({ ...obsForm, instruction: '', dosageNotes: '', temperatureC: '', weightKg: '', eliminationNotes: '', billableKind: '' });
+                          await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                        } catch (err) {
+                          setObsError(err instanceof Error ? err.message : 'Gagal menyimpan tugas perawatan.');
+                        }
                       }}
                       className="rounded-xl border p-4 space-y-2.5"
                     >
                       <h3 className="font-bold text-sm">+ Tambah Tugas Perawatan / Obat (Korelasi Stok &amp; Tagihan Otomatis)</h3>
+                      {obsError && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{obsError}</div>}
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                         <select value={obsForm.category} onChange={(e) => setObsForm({ ...obsForm, category: e.target.value as typeof obsForm.category })} className="rounded-lg border px-2.5 py-1.5">
                           <option value="MEDICATION">Pemberian Obat / Injeksi</option>
@@ -1865,8 +1919,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         </select>
                         <input required placeholder="Instruksi tindakan / nama obat *" value={obsForm.instruction} onChange={(e) => setObsForm({ ...obsForm, instruction: e.target.value })} className="sm:col-span-2 rounded-lg border px-2.5 py-1.5" />
                         <input placeholder="Dosis / kecepatan infus" value={obsForm.dosageNotes} onChange={(e) => setObsForm({ ...obsForm, dosageNotes: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
-                        <input type="number" step="0.1" placeholder="Suhu (°C)" value={obsForm.temperatureC} onChange={(e) => setObsForm({ ...obsForm, temperatureC: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
-                        <input type="number" step="0.01" placeholder="Berat (kg)" value={obsForm.weightKg} onChange={(e) => setObsForm({ ...obsForm, weightKg: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
+                        <input type="number" min={10} max={50} step="0.1" onWheel={(ev) => ev.currentTarget.blur()} placeholder="Suhu (°C, mis. 38.5)" value={obsForm.temperatureC} onChange={(e) => setObsForm({ ...obsForm, temperatureC: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
+                        <input type="number" min={0} max={999} step="0.01" onWheel={(ev) => ev.currentTarget.blur()} placeholder="Berat (kg)" value={obsForm.weightKg} onChange={(e) => setObsForm({ ...obsForm, weightKg: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
                         <select value={obsForm.appetiteStatus} onChange={(e) => setObsForm({ ...obsForm, appetiteStatus: e.target.value as typeof obsForm.appetiteStatus })} className="rounded-lg border px-2.5 py-1.5">
                           <option value="NORMAL">Nafsu Makan: Normal</option>
                           <option value="LOW">Nafsu Makan: Menurun</option>
@@ -2134,36 +2188,62 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         <form
                           onSubmit={async (e) => {
                             e.preventDefault();
-                            if (dailyPhotoFile) {
-                              const fd = new FormData();
-                              fd.append('reportPeriod', dailyForm.reportPeriod);
-                              fd.append('moodStatus', dailyForm.moodStatus);
-                              fd.append('appetiteStatus', dailyForm.appetiteStatus);
-                              if (dailyForm.temperatureC) fd.append('temperatureC', dailyForm.temperatureC);
-                              if (dailyForm.weightKg) fd.append('weightKg', dailyForm.weightKg);
-                              fd.append('summaryText', dailyForm.summaryText);
-                              fd.append('sendWhatsApp', dailyForm.sendWhatsApp ? '1' : '0');
-                              fd.append('includeRunningBill', dailyForm.includeRunningBill ? '1' : '0');
-                              fd.append('photo', dailyPhotoFile);
-                              await api.upload(`/appointments/${overviewData.booking.id}/daily-reports`, fd);
-                            } else {
-                              await api.post(`/appointments/${overviewData.booking.id}/daily-reports`, {
-                                reportPeriod: dailyForm.reportPeriod,
-                                moodStatus: dailyForm.moodStatus,
-                                appetiteStatus: dailyForm.appetiteStatus,
-                                temperatureC: dailyForm.temperatureC ? Number(dailyForm.temperatureC) : null,
-                                weightKg: dailyForm.weightKg ? Number(dailyForm.weightKg) : null,
-                                summaryText: dailyForm.summaryText,
-                                sendWhatsApp: dailyForm.sendWhatsApp,
-                                includeRunningBill: dailyForm.includeRunningBill,
-                              });
+                            setDailyReportFeedback(null);
+                            const tempTrimmed = dailyForm.temperatureC.trim();
+                            const weightTrimmed = dailyForm.weightKg.trim();
+                            if (tempTrimmed !== '' && (Number(tempTrimmed) < 10 || Number(tempTrimmed) > 50 || Number.isNaN(Number(tempTrimmed)))) {
+                              setDailyReportFeedback({ kind: 'error', text: 'Suhu tubuh (°C) harus antara 10°C – 50°C (atau kosongkan jika tidak diukur).' });
+                              return;
                             }
-                            setDailyForm({ ...dailyForm, summaryText: '', temperatureC: '', weightKg: '' });
-                            setDailyPhotoFile(null);
-                            await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                            setDailySubmitting(true);
+                            try {
+                              let savedResp: { usedAi?: boolean; aiModelUsed?: string | null } = {};
+                              if (dailyMediaFiles.length > 0) {
+                                const fd = new FormData();
+                                fd.append('reportPeriod', dailyForm.reportPeriod);
+                                fd.append('moodStatus', dailyForm.moodStatus);
+                                fd.append('appetiteStatus', dailyForm.appetiteStatus);
+                                if (tempTrimmed !== '') fd.append('temperatureC', tempTrimmed);
+                                if (weightTrimmed !== '') fd.append('weightKg', weightTrimmed);
+                                fd.append('summaryText', dailyForm.summaryText);
+                                fd.append('sendWhatsApp', dailyForm.sendWhatsApp ? '1' : '0');
+                                fd.append('includeRunningBill', dailyForm.includeRunningBill ? '1' : '0');
+                                dailyMediaFiles.forEach((f) => fd.append('photos[]', f));
+                                savedResp = await api.upload<{ usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${overviewData.booking.id}/daily-reports`, fd);
+                              } else {
+                                savedResp = await api.post<{ usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${overviewData.booking.id}/daily-reports`, {
+                                  reportPeriod: dailyForm.reportPeriod,
+                                  moodStatus: dailyForm.moodStatus,
+                                  appetiteStatus: dailyForm.appetiteStatus,
+                                  temperatureC: tempTrimmed !== '' ? Number(tempTrimmed) : null,
+                                  weightKg: weightTrimmed !== '' ? Number(weightTrimmed) : null,
+                                  summaryText: dailyForm.summaryText,
+                                  sendWhatsApp: dailyForm.sendWhatsApp,
+                                  includeRunningBill: dailyForm.includeRunningBill,
+                                });
+                              }
+                              setDailyForm({ ...dailyForm, summaryText: '', temperatureC: '', weightKg: '' });
+                              setDailyMediaFiles([]);
+                              setDailyReportFeedback({
+                                kind: 'success',
+                                text: savedResp.usedAi
+                                  ? `Laporan harian berhasil dirapikan AI (${savedResp.aiModelUsed || 'Geraikita'}) & dibagikan ke Portal Pemilik.`
+                                  : 'Laporan harian berhasil disimpan & dibagikan ke Portal Pemilik.',
+                              });
+                              await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
+                            } catch (err) {
+                              setDailyReportFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal menyimpan laporan harian.' });
+                            } finally {
+                              setDailySubmitting(false);
+                            }
                           }}
                           className="space-y-2"
                         >
+                          {dailyReportFeedback && (
+                            <div className={`rounded-lg border px-3 py-2 text-xs font-medium ${dailyReportFeedback.kind === 'error' ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-100/70 text-emerald-900'}`}>
+                              {dailyReportFeedback.text}
+                            </div>
+                          )}
                           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                             <select value={dailyForm.reportPeriod} onChange={(e) => setDailyForm({ ...dailyForm, reportPeriod: e.target.value as 'PAGI' | 'SORE' | 'MALAM' })} className="rounded-lg border bg-white px-2 py-1.5">
                               <option value="PAGI">Laporan Pagi</option>
@@ -2184,31 +2264,42 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             </select>
                           </div>
                           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                            <input type="number" step="0.1" placeholder="Suhu °C" value={dailyForm.temperatureC} onChange={(e) => setDailyForm({ ...dailyForm, temperatureC: e.target.value })} className="rounded-lg border bg-white px-2 py-1.5" />
-                            <input type="number" step="0.01" placeholder="Berat kg" value={dailyForm.weightKg} onChange={(e) => setDailyForm({ ...dailyForm, weightKg: e.target.value })} className="rounded-lg border bg-white px-2 py-1.5" />
+                            <input type="number" min={10} max={50} step="0.1" onWheel={(ev) => ev.currentTarget.blur()} placeholder="Suhu °C (10–50, mis. 38.5)" value={dailyForm.temperatureC} onChange={(e) => setDailyForm({ ...dailyForm, temperatureC: e.target.value })} className="rounded-lg border bg-white px-2 py-1.5" />
+                            <input type="number" min={0} max={999} step="0.01" onWheel={(ev) => ev.currentTarget.blur()} placeholder="Berat kg" value={dailyForm.weightKg} onChange={(e) => setDailyForm({ ...dailyForm, weightKg: e.target.value })} className="rounded-lg border bg-white px-2 py-1.5" />
                           </div>
                           <textarea required rows={2} placeholder="Ringkasan kondisi untuk pemilik hewan *" value={dailyForm.summaryText} onChange={(e) => setDailyForm({ ...dailyForm, summaryText: e.target.value })} className="w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <input type="file" accept="image/*" onChange={(e) => setDailyPhotoFile(e.target.files?.[0] ?? null)} className="text-[11px] file:mr-2 file:rounded file:border-0 file:bg-emerald-100 file:px-2 file:py-1 file:font-semibold file:text-emerald-800" />
+                          <CameraMultiMediaPicker
+                            files={dailyMediaFiles}
+                            onChange={setDailyMediaFiles}
+                            disabled={dailySubmitting}
+                          />
+                          <div className="flex flex-wrap items-center gap-4">
                             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={dailyForm.sendWhatsApp} onChange={(e) => setDailyForm({ ...dailyForm, sendWhatsApp: e.target.checked })} /> Kirim WA</label>
                             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={dailyForm.includeRunningBill} onChange={(e) => setDailyForm({ ...dailyForm, includeRunningBill: e.target.checked })} /> Lampirkan Tagihan</label>
                           </div>
-                          <button type="submit" className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 py-1.5 font-semibold text-white hover:bg-emerald-800">
-                            <Send className="h-3.5 w-3.5" /> Simpan &amp; Kirim Update ke Pemilik (Portal + WA)
+                          <button type="submit" disabled={dailySubmitting} className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 py-1.5 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">
+                            <Send className="h-3.5 w-3.5" /> {dailySubmitting ? 'Menyimpan...' : 'Simpan & Kirim Update ke Pemilik (Portal + WA)'}
                           </button>
                         </form>
                         <div className="space-y-2 max-h-56 overflow-y-auto">
                           {(overviewData.dailyReports ?? []).map((dr) => (
-                            <div key={dr.id} className="rounded-lg border bg-white p-2.5 flex gap-2.5 items-start">
-                              {dr.photoUrl && <img src={dr.photoUrl} alt="Update Pasien" className="h-12 w-12 rounded object-cover border shrink-0" />}
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="flex flex-wrap items-center justify-between gap-1">
-                                  <span className="font-bold text-emerald-900">{dr.reportDate} ({dr.reportPeriod})</span>
-                                  {dr.sentViaWhatsapp && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">Terkirim WA</span>}
-                                </div>
-                                <div className="text-[11px] text-slate-500">Mood: {dr.moodStatus} • Makan: {dr.appetiteStatus}</div>
-                                <p className="text-slate-800">{dr.summaryText}</p>
+                            <div key={dr.id} className="rounded-lg border bg-white p-2.5 space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <span className="font-bold text-emerald-900">{dr.reportDate} ({dr.reportPeriod})</span>
+                                {dr.sentViaWhatsapp && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">Terkirim WA</span>}
                               </div>
+                              <div className="text-[11px] text-slate-500">Mood: {dr.moodStatus} • Makan: {dr.appetiteStatus}</div>
+                              <DailyReportFormattedBody
+                                rawSummaryText={dr.summaryText}
+                                formattedGreeting={dr.formattedGreeting}
+                                formattedIntro={dr.formattedIntro}
+                                formattedSections={dr.formattedSections}
+                                formattedClosing={dr.formattedClosing}
+                                formattedText={dr.formattedText}
+                                aiModelUsed={dr.aiModelUsed}
+                                staffMode
+                              />
+                              <DailyReportMediaGallery mediaItems={dr.mediaItems} fallbackPhotoUrl={dr.photoUrl} compact />
                             </div>
                           ))}
                         </div>

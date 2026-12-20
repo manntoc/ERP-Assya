@@ -4,6 +4,7 @@ namespace App\Domains\INT\Controllers;
 
 use App\Domains\CAL\Services\ReminderAutomationService;
 use App\Domains\IAM\Services\AuditLogger;
+use App\Domains\INT\Services\AiReportFormatterService;
 use App\Domains\INT\Services\MediaStorageService;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
@@ -386,7 +387,9 @@ class DashboardReportController extends Controller
                 ->get(),
         };
 
-        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INT', 'reports', null, 'RUN_REPORT', null, ['reportKey' => $reportKey], $request);
+        if (! $request->boolean('silent')) {
+            AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INT', 'reports', null, 'RUN_REPORT', null, ['reportKey' => $reportKey], $request);
+        }
         return response()->json(['success' => true, 'data' => ['reportKey' => $reportKey, 'rows' => $rows]]);
     }
 
@@ -868,6 +871,133 @@ class DashboardReportController extends Controller
                 'hasCredentials' => ! empty($accessEnc) && ! empty($secretEnc),
             ],
         ]);
+    }
+
+    public function aiFormatterConfig(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $cfg = DB::table('ai_provider_configs')->where('tenant_id', $ctx['tenantId'])->first();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'provider' => $cfg->provider ?? 'GERAIKITA',
+                'baseUrl' => $cfg->base_url ?? 'https://ai.geraikita.com/v1',
+                'modelId' => $cfg->model_id ?? 'gemini-3.8-flash-token',
+                'greetingText' => $cfg->greeting_text ?? AiReportFormatterService::DEFAULT_GREETING,
+                'closingText' => $cfg->closing_text ?? AiReportFormatterService::DEFAULT_CLOSING,
+                'isActive' => (bool) ($cfg->is_active ?? false),
+                'hasApiKey' => ! empty($cfg?->api_key_encrypted),
+            ],
+        ]);
+    }
+
+    public function updateAiFormatterConfig(Request $request): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'provider' => ['required', 'in:GERAIKITA,OPENAI_COMPATIBLE'],
+            'baseUrl' => ['required', 'url', 'max:255'],
+            'modelId' => ['required', 'string', 'max:100'],
+            'apiKey' => ['nullable', 'string', 'max:500'],
+            'greetingText' => ['nullable', 'string', 'max:255'],
+            'closingText' => ['nullable', 'string', 'max:255'],
+            'isActive' => ['required', 'boolean'],
+        ]);
+
+        $existing = DB::table('ai_provider_configs')->where('tenant_id', $ctx['tenantId'])->first();
+        $apiKeyEnc = ! empty($validated['apiKey'])
+            ? encrypt(trim($validated['apiKey']))
+            : ($existing?->api_key_encrypted);
+
+        DB::table('ai_provider_configs')->updateOrInsert(
+            ['tenant_id' => $ctx['tenantId']],
+            [
+                'id' => $existing->id ?? (string) Str::uuid(),
+                'provider' => $validated['provider'],
+                'base_url' => rtrim($validated['baseUrl'], '/'),
+                'api_key_encrypted' => $apiKeyEnc,
+                'model_id' => trim($validated['modelId']),
+                'greeting_text' => trim((string) ($validated['greetingText'] ?? '')) ?: AiReportFormatterService::DEFAULT_GREETING,
+                'closing_text' => trim((string) ($validated['closingText'] ?? '')) ?: AiReportFormatterService::DEFAULT_CLOSING,
+                'is_active' => $validated['isActive'],
+                'created_at' => $existing->created_at ?? now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INT', 'ai_provider_configs', $ctx['tenantId'], 'AI_FORMATTER_CONFIGURED', null, [
+            'provider' => $validated['provider'],
+            'modelId' => trim($validated['modelId']),
+            'isActive' => $validated['isActive'],
+        ], $request);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'provider' => $validated['provider'],
+                'baseUrl' => rtrim($validated['baseUrl'], '/'),
+                'modelId' => trim($validated['modelId']),
+                'greetingText' => trim((string) ($validated['greetingText'] ?? '')) ?: AiReportFormatterService::DEFAULT_GREETING,
+                'closingText' => trim((string) ($validated['closingText'] ?? '')) ?: AiReportFormatterService::DEFAULT_CLOSING,
+                'isActive' => $validated['isActive'],
+                'hasApiKey' => ! empty($apiKeyEnc),
+            ],
+        ]);
+    }
+
+    public function aiFormatterModels(Request $request, AiReportFormatterService $ai): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $cfg = DB::table('ai_provider_configs')->where('tenant_id', $ctx['tenantId'])->first();
+        if (! $cfg || empty($cfg->api_key_encrypted)) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'AI_KEY_MISSING', 'message' => 'Simpan API Key Geraikita terlebih dahulu sebelum memuat daftar model aktif.'],
+            ], 422);
+        }
+
+        try {
+            $models = $ai->fetchAvailableModels((string) ($cfg->base_url ?: 'https://ai.geraikita.com/v1'), (string) decrypt($cfg->api_key_encrypted));
+            return response()->json(['success' => true, 'data' => $models]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'AI_MODELS_FETCH_FAILED', 'message' => $e->getMessage()],
+            ], 502);
+        }
+    }
+
+    public function testAiFormatter(Request $request, AiReportFormatterService $ai): JsonResponse
+    {
+        $ctx = $request->attributes->get('authContext');
+        $validated = $request->validate([
+            'modelId' => ['nullable', 'string', 'max:100'],
+            'petName' => ['nullable', 'string', 'max:80'],
+            'species' => ['nullable', 'string', 'max:60'],
+            'serviceName' => ['nullable', 'string', 'max:120'],
+            'rawNote' => ['required', 'string', 'max:3000'],
+        ]);
+
+        $vitals = $ai->extractVitalsFromText($validated['rawNote']);
+
+        try {
+            $result = $ai->formatReport($ctx['tenantId'], [
+                'petName' => ($validated['petName'] ?? null) ?: 'Ming',
+                'species' => ($validated['species'] ?? null) ?: 'kucing',
+                'serviceName' => ($validated['serviceName'] ?? null) ?: 'pemeriksaan grooming dan kontrol',
+                'temperatureC' => $vitals['temperatureC'],
+                'weightKg' => $vitals['weightKg'],
+                'rawNote' => $validated['rawNote'],
+            ], ($validated['modelId'] ?? null) ?: null, true);
+
+            return response()->json(['success' => true, 'data' => $result]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'AI_TEST_FAILED', 'message' => $e->getMessage()],
+            ], 502);
+        }
     }
 
     public function uploadMedia(Request $request, MediaStorageService $storage): JsonResponse

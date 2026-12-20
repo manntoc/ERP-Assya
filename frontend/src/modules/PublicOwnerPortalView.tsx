@@ -1,6 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { BedDouble, Calendar, ExternalLink, FileText, HeartPulse, KeyRound, LogOut, PawPrint, Printer, ReceiptText, Syringe, UserPlus, Wallet } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BedDouble, Bell, Calendar, CheckCheck, ChevronDown, ChevronRight, ExternalLink, FileText, HeartPulse, KeyRound, LogOut, PawPrint, Printer, ReceiptText, Syringe, UserPlus, Wallet } from 'lucide-react';
 import { PublicSelfRegisterView } from './PublicSelfRegisterView';
+import { DailyReportMediaGallery, type DailyReportMediaItem } from '../components/CameraMultiMediaPicker';
+import { DailyReportFormattedBody, type DailyReportFormattedSection } from '../components/DailyReportFormattedBody';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface PublicOwnerPortalViewProps {
   slug: string;
@@ -15,6 +18,50 @@ interface PortalClinicInfo {
   receiptFooter?: string | null;
   bookingPath: string;
 }
+
+interface PortalDailyReportItem {
+  id: string;
+  reportDate: string;
+  reportPeriod: string;
+  moodStatus: string;
+  appetiteStatus: string;
+  temperatureC: number | null;
+  weightKg: number | null;
+  summaryText: string;
+  formattedGreeting?: string | null;
+  formattedIntro?: string | null;
+  formattedSections?: DailyReportFormattedSection[] | null;
+  formattedClosing?: string | null;
+  formattedText?: string | null;
+  aiModelUsed?: string | null;
+  photoUrl: string | null;
+  mediaItems?: DailyReportMediaItem[];
+  sentViaWhatsapp: boolean;
+  authorName: string | null;
+  createdAt: string;
+}
+
+const renderDailyReportCard = (dr: PortalDailyReportItem) => (
+  <div key={dr.id} className="rounded-xl bg-white border border-purple-100 p-3 space-y-1.5">
+    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <span className="font-bold text-purple-900">{dr.reportDate} ({dr.reportPeriod})</span>
+      <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800">Mood: {dr.moodStatus}</span>
+      <span className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-800">Makan: {dr.appetiteStatus}</span>
+      {dr.temperatureC !== null && <span className="text-slate-600">{dr.temperatureC}°C</span>}
+      {dr.weightKg !== null && <span className="text-slate-600">{dr.weightKg} kg</span>}
+    </div>
+    <DailyReportFormattedBody
+      rawSummaryText={dr.summaryText}
+      formattedGreeting={dr.formattedGreeting}
+      formattedIntro={dr.formattedIntro}
+      formattedSections={dr.formattedSections}
+      formattedClosing={dr.formattedClosing}
+      formattedText={dr.formattedText}
+    />
+    <DailyReportMediaGallery mediaItems={dr.mediaItems} fallbackPhotoUrl={dr.photoUrl} />
+    {dr.authorName && <div className="text-[10px] text-slate-400">Oleh: {dr.authorName}</div>}
+  </div>
+);
 
 interface PortalDashboardData {
   clinic: PortalClinicInfo;
@@ -43,8 +90,9 @@ interface PortalDashboardData {
       diagnosis: string | null;
       treatmentPlan: string | null;
       recentLogs: Array<{ id: string; scheduledAt: string; category: string; instruction: string; temperatureC: number | null; weightKg: number | null; appetiteStatus: string | null; taskStatus: string }>;
-      dailyReports?: Array<{ id: string; reportDate: string; reportPeriod: string; moodStatus: string; appetiteStatus: string; temperatureC: number | null; weightKg: number | null; summaryText: string; photoUrl: string | null; sentViaWhatsapp: boolean; authorName: string | null; createdAt: string }>;
+      dailyReports?: PortalDailyReportItem[];
     } | null;
+    dailyReports?: PortalDailyReportItem[];
     dischargeSummaries?: Array<{ id: string; summaryNumber: string; dischargeCondition: string; finalDiagnosis: string; homeCareInstructions: string; dietRestrictions: string | null; followUpDate: string | null; dischargedAt: string }>;
   }>;
   appointments: Array<{ id: string; startAt: string; serviceName: string; locationName: string; patientName: string | null; queueStage: string; status: string; isConfirmed: boolean }>;
@@ -52,19 +100,69 @@ interface PortalDashboardData {
 }
 
 const PORTAL_TOKEN_KEY = 'assya_owner_portal_jwt';
+const PORTAL_SEEN_NOTIF_KEY = 'assya_owner_portal_seen_reports';
 const fmtIdr = (v: number) => `Rp ${Math.round(v).toLocaleString('id-ID')}`;
+
+interface PortalProgressNotification {
+  id: string;
+  petId: string;
+  petName: string;
+  title: string;
+  subtitle: string;
+  timestamp: string;
+  kind: 'DAILY' | 'DISCHARGE';
+}
+
+const getPetDailyReports = (pet: PortalDashboardData['pets'][number]): PortalDailyReportItem[] => {
+  const merged = new Map<string, PortalDailyReportItem>();
+  for (const r of pet.dailyReports ?? []) merged.set(r.id, r);
+  for (const r of pet.activeInpatient?.dailyReports ?? []) {
+    if (!merged.has(r.id)) merged.set(r.id, r);
+  }
+  return Array.from(merged.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+};
 
 export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ slug }) => {
   const [clinicInfo, setClinicInfo] = useState<PortalClinicInfo | null>(null);
   const [dashboard, setDashboard] = useState<PortalDashboardData | null>(null);
   const [portalJwt, setPortalJwt] = useState<string | null>(() => window.sessionStorage.getItem(`${PORTAL_TOKEN_KEY}_${slug}`));
   const [tab, setTab] = useState<'pets' | 'appointments' | 'invoices'>('pets');
+  const [expandedReportsByPet, setExpandedReportsByPet] = useState<Record<string, boolean>>({});
+  const [expandedLogsByPet, setExpandedLogsByPet] = useState<Record<string, boolean>>({});
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [seenNotifIds, setSeenNotifIds] = useState<string[]>([]);
+  const notifRef = useRef<HTMLDivElement | null>(null);
 
   const [contact, setContact] = useState('');
   const [secret, setSecret] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const seenStorageKey = dashboard ? `${PORTAL_SEEN_NOTIF_KEY}_${slug}_${dashboard.owner.id}` : null;
+
+  const markNotificationsSeen = (ids: string[]) => {
+    if (!seenStorageKey || ids.length === 0) return;
+    setSeenNotifIds((prev) => {
+      const next = Array.from(new Set([...prev, ...ids])).slice(-200);
+      try {
+        window.localStorage.setItem(seenStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const onDocClick = (ev: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(ev.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
 
   const loadDashboardWithToken = async (jwtOrNull: string | null, magicToken?: string | null) => {
     const qs = magicToken ? `?token=${encodeURIComponent(magicToken)}` : '';
@@ -75,8 +173,16 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
     if (!res.ok || !json?.data) {
       throw new Error(json?.error?.message || 'Sesi portal berakhir.');
     }
-    setDashboard(json.data as PortalDashboardData);
-    setClinicInfo((json.data as PortalDashboardData).clinic);
+    const data = json.data as PortalDashboardData;
+    setDashboard(data);
+    setClinicInfo(data.clinic);
+    try {
+      const rawSeen = window.localStorage.getItem(`${PORTAL_SEEN_NOTIF_KEY}_${slug}_${data.owner.id}`);
+      const parsedSeen = rawSeen ? JSON.parse(rawSeen) : [];
+      setSeenNotifIds(Array.isArray(parsedSeen) ? parsedSeen.filter((x): x is string => typeof x === 'string') : []);
+    } catch {
+      setSeenNotifIds([]);
+    }
   };
 
   useEffect(() => {
@@ -158,6 +264,63 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
     window.sessionStorage.removeItem(`${PORTAL_TOKEN_KEY}_${slug}`);
     setPortalJwt(null);
     setDashboard(null);
+    setNotifOpen(false);
+  };
+
+  const ownerId = dashboard?.owner.id ?? null;
+
+  // Sinkronisasi otomatis setiap 15 detik + instan via BroadcastChannel saat tab aktif
+  useRealtimePoll(
+    () => {
+      if (portalJwt) return loadDashboardWithToken(portalJwt);
+    },
+    15000,
+    Boolean(portalJwt && ownerId),
+  );
+
+  const progressNotifications = useMemo<PortalProgressNotification[]>(() => {
+    if (!dashboard) return [];
+    const items: PortalProgressNotification[] = [];
+    for (const pet of dashboard.pets) {
+      for (const dr of getPetDailyReports(pet)) {
+        items.push({
+          id: `daily:${dr.id}`,
+          petId: pet.id,
+          petName: pet.name,
+          title: `Update ${dr.reportPeriod} • ${pet.name}`,
+          subtitle: `${dr.reportDate} • Mood ${dr.moodStatus} • ${dr.summaryText}`,
+          timestamp: dr.createdAt || dr.reportDate,
+          kind: 'DAILY',
+        });
+      }
+      for (const ds of pet.dischargeSummaries ?? []) {
+        items.push({
+          id: `discharge:${ds.id}`,
+          petId: pet.id,
+          petName: pet.name,
+          title: `Resume Pemulangan • ${pet.name}`,
+          subtitle: `${ds.summaryNumber} • Kondisi: ${ds.dischargeCondition}`,
+          timestamp: ds.dischargedAt,
+          kind: 'DISCHARGE',
+        });
+      }
+    }
+    return items.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  }, [dashboard]);
+
+  const unreadNotifCount = useMemo(
+    () => progressNotifications.filter((n) => !seenNotifIds.includes(n.id)).length,
+    [progressNotifications, seenNotifIds],
+  );
+
+  const openNotificationTarget = (item: PortalProgressNotification) => {
+    markNotificationsSeen([item.id]);
+    setTab('pets');
+    setExpandedReportsByPet((prev) => ({ ...prev, [item.petId]: true }));
+    setNotifOpen(false);
+    window.setTimeout(() => {
+      document.getElementById(`portal-pet-${item.petId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const handlePortalAccessFromRegister = async (portalPath: string) => {
@@ -217,6 +380,69 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {dashboard && (
+              <div ref={notifRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((o) => !o)}
+                  aria-label="Notifikasi Pembaruan Progres"
+                  className="relative inline-flex items-center justify-center rounded-xl border bg-white p-2 text-slate-700 hover:bg-slate-50"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotifCount > 0 && (
+                    <span className="absolute -right-1.5 -top-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 py-0.5 text-[10px] font-bold leading-none text-white shadow-sm animate-pulse">
+                      {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                    </span>
+                  )}
+                </button>
+                {notifOpen && (
+                  <div className="absolute right-0 z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border bg-white shadow-xl">
+                    <div className="flex items-center justify-between border-b px-4 py-3">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">Pembaruan Progres Pasien</div>
+                        <div className="text-[11px] text-slate-500">
+                          {unreadNotifCount > 0 ? `${unreadNotifCount} pembaruan belum dibaca` : 'Semua pembaruan sudah dibaca'}
+                        </div>
+                      </div>
+                      {unreadNotifCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => markNotificationsSeen(progressNotifications.map((n) => n.id))}
+                          className="inline-flex items-center gap-1 rounded-lg bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                        >
+                          <CheckCheck className="h-3.5 w-3.5" /> Tandai dibaca
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-72 divide-y overflow-y-auto">
+                      {progressNotifications.length === 0 ? (
+                        <div className="px-4 py-6 text-center text-xs text-slate-400">
+                          Belum ada laporan perkembangan pasien.
+                        </div>
+                      ) : (
+                        progressNotifications.map((n) => {
+                          const isUnread = !seenNotifIds.includes(n.id);
+                          return (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => openNotificationTarget(n)}
+                              className={`w-full px-4 py-2.5 text-left transition hover:bg-slate-50 ${isUnread ? 'bg-purple-50/50' : ''}`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-900">{n.title}</span>
+                                {isUnread && <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-rose-600" />}
+                              </div>
+                              <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-600">{n.subtitle}</p>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {clinicInfo?.bookingPath && (
               <a href={clinicInfo.bookingPath} className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800">
                 + Booking Kunjungan
@@ -327,8 +553,15 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
 
             {tab === 'pets' && (
               <div className="space-y-5">
-                {dashboard.pets.map((pet) => (
-                  <div key={pet.id} className="rounded-2xl border bg-white p-6 shadow-sm space-y-4">
+                {dashboard.pets.map((pet) => {
+                  const petReports = getPetDailyReports(pet);
+                  const reportsOpen = Boolean(expandedReportsByPet[pet.id]);
+                  const logsOpen = Boolean(expandedLogsByPet[pet.id]);
+                  const unreadPetReports = petReports.filter((dr) => !seenNotifIds.includes(`daily:${dr.id}`)).length;
+                  const latestReport = petReports[0] ?? null;
+
+                  return (
+                  <div key={pet.id} id={`portal-pet-${pet.id}`} className="rounded-2xl border bg-white p-6 shadow-sm space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
                       <div className="flex items-center gap-3">
                         {pet.photoUrl ? (
@@ -357,43 +590,76 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
                           Diagnosis Kerja: <strong>{pet.activeInpatient.diagnosis || 'Dalam observasi dokter'}</strong>
                           {pet.activeInpatient.treatmentPlan ? ` • Rencana Terapi: ${pet.activeInpatient.treatmentPlan}` : ''}
                         </div>
-                        <div className="space-y-1.5">
-                          {pet.activeInpatient.recentLogs.map((lg) => (
-                            <div key={lg.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border border-purple-100">
-                              <div>
-                                <span className="mr-2 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800">{lg.category}</span>
-                                <span className="font-semibold">{lg.instruction}</span>
-                                {(lg.temperatureC || lg.weightKg || lg.appetiteStatus) && (
-                                  <span className="ml-2 text-slate-500">
-                                    {[lg.temperatureC ? `${lg.temperatureC}°C` : null, lg.weightKg ? `${lg.weightKg}kg` : null, lg.appetiteStatus ? `Makan: ${lg.appetiteStatus}` : null].filter(Boolean).join(' • ')}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="text-[11px] font-semibold text-emerald-700">{lg.taskStatus} • {new Date(lg.scheduledAt).toLocaleString('id-ID')}</span>
-                            </div>
-                          ))}
-                        </div>
-                        {(pet.activeInpatient.dailyReports?.length ?? 0) > 0 && (
-                          <div className="pt-2 border-t border-purple-200 space-y-2">
-                            <div className="font-bold text-purple-950">Laporan Perkembangan Harian dari Dokter / Perawat</div>
-                            {pet.activeInpatient.dailyReports?.map((dr) => (
-                              <div key={dr.id} className="rounded-xl bg-white border border-purple-100 p-3 flex flex-wrap gap-3 items-start">
-                                {dr.photoUrl && (
-                                  <img src={dr.photoUrl} alt="Foto Kondisi Pasien" className="h-16 w-16 rounded-lg object-cover border shrink-0" />
-                                )}
-                                <div className="flex-1 min-w-0 space-y-1">
-                                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                    <span className="font-bold text-purple-900">{dr.reportDate} ({dr.reportPeriod})</span>
-                                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800">Mood: {dr.moodStatus}</span>
-                                    <span className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-800">Makan: {dr.appetiteStatus}</span>
-                                    {dr.temperatureC !== null && <span className="text-slate-600">{dr.temperatureC}°C</span>}
-                                    {dr.weightKg !== null && <span className="text-slate-600">{dr.weightKg} kg</span>}
+                        {pet.activeInpatient.recentLogs.length > 0 && (
+                          <div className="rounded-xl border border-purple-200/80 bg-white/80 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedLogsByPet((prev) => ({ ...prev, [pet.id]: !logsOpen }))}
+                              className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-semibold text-purple-950 hover:bg-purple-50/70"
+                            >
+                              <span>Catatan Observasi &amp; Tindakan Medis ({pet.activeInpatient.recentLogs.length})</span>
+                              {logsOpen ? <ChevronDown className="h-4 w-4 text-purple-700" /> : <ChevronRight className="h-4 w-4 text-purple-700" />}
+                            </button>
+                            {logsOpen && (
+                              <div className="space-y-1.5 border-t border-purple-100 p-2.5 max-h-72 overflow-y-auto">
+                                {pet.activeInpatient.recentLogs.map((lg) => (
+                                  <div key={lg.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border border-purple-100">
+                                    <div>
+                                      <span className="mr-2 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800">{lg.category}</span>
+                                      <span className="font-semibold">{lg.instruction}</span>
+                                      {(lg.temperatureC || lg.weightKg || lg.appetiteStatus) && (
+                                        <span className="ml-2 text-slate-500">
+                                          {[lg.temperatureC ? `${lg.temperatureC}°C` : null, lg.weightKg ? `${lg.weightKg}kg` : null, lg.appetiteStatus ? `Makan: ${lg.appetiteStatus}` : null].filter(Boolean).join(' • ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-[11px] font-semibold text-emerald-700">{lg.taskStatus} • {new Date(lg.scheduledAt).toLocaleString('id-ID')}</span>
                                   </div>
-                                  <p className="text-slate-800 whitespace-pre-line">{dr.summaryText}</p>
-                                  {dr.authorName && <div className="text-[10px] text-slate-400">Oleh: {dr.authorName}</div>}
-                                </div>
+                                ))}
                               </div>
-                            ))}
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {petReports.length > 0 && (
+                      <div className="rounded-xl border border-purple-200 bg-purple-50/50 text-xs overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextOpen = !reportsOpen;
+                            setExpandedReportsByPet((prev) => ({ ...prev, [pet.id]: nextOpen }));
+                            if (nextOpen && unreadPetReports > 0) {
+                              markNotificationsSeen(petReports.map((dr) => `daily:${dr.id}`));
+                            }
+                          }}
+                          className="flex w-full items-center justify-between gap-3 p-3.5 text-left hover:bg-purple-100/40 transition"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2 font-bold text-purple-950">
+                              <HeartPulse className="h-4 w-4 text-purple-700 shrink-0" />
+                              <span>Laporan Perkembangan Harian ({petReports.length})</span>
+                              {unreadPetReports > 0 && (
+                                <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                  {unreadPetReports} Baru
+                                </span>
+                              )}
+                            </div>
+                            {!reportsOpen && latestReport && (
+                              <div className="mt-1 truncate text-[11px] text-purple-900/80">
+                                Terbaru: {latestReport.reportDate} ({latestReport.reportPeriod}) • Mood {latestReport.moodStatus} — {latestReport.summaryText}
+                              </div>
+                            )}
+                          </div>
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-purple-800 border border-purple-200 shrink-0">
+                            {reportsOpen ? 'Tutup' : 'Lihat'}
+                            {reportsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                          </span>
+                        </button>
+                        {reportsOpen && (
+                          <div className="border-t border-purple-200 p-3.5 space-y-2 max-h-96 overflow-y-auto">
+                            {petReports.map(renderDailyReportCard)}
                           </div>
                         )}
                       </div>
@@ -450,7 +716,8 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

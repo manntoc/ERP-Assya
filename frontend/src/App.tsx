@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -47,6 +47,7 @@ const ServicesView = lazy(() => import('./modules/ServicesView').then((m) => ({ 
 const StaffView = lazy(() => import('./modules/StaffView').then((m) => ({ default: m.StaffView })));
 import { api } from './services/api';
 import { getNavBaseHash, parseHashRoute, setHashRoute, type ParsedRoute } from './utils/deepLink';
+import { useRealtimePoll } from './utils/realtimeSync';
 import type {
   AppointmentItem,
   ClinicBranding,
@@ -213,10 +214,7 @@ const NAV_GROUPS: Array<{ groupLabel: string; items: Array<{ key: NavModuleKey; 
 export function App() {
   const [routeState, setRouteState] = useState<ParsedRoute>(() => parseHashRoute());
   const [activeNav, setActiveNav] = useState<NavModuleKey>(() => parseHashRoute().nav);
-  const navigateTo = (mod: NavModuleKey) => {
-    setActiveNav(mod);
-    setHashRoute(getNavBaseHash(mod));
-  };
+  const prevUnreadRef = useRef(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [session, setSession] = useState<SessionContext | null>(null);
@@ -259,11 +257,128 @@ export function App() {
     window.setTimeout(() => setToast(null), 3200);
   };
 
+  const refreshQueueOnly = async (locId?: string) => {
+    const targetLoc = locId || activeLocationId || locations[0]?.id;
+    if (!targetLoc) return;
+    try {
+      const q = await api.getQueueBoard(targetLoc);
+      setQueueTokens(q);
+    } catch {
+      // Non-fatal background queue refresh
+    }
+  };
+
+  const syncModuleSlice = async (mod: NavModuleKey, locId?: string) => {
+    if (!liveConnected) return;
+    const targetLoc = locId ?? (activeLocationId || locations[0]?.id || undefined);
+    try {
+      switch (mod) {
+        case 'dashboard': {
+          const [dash, appts] = await Promise.all([
+            api.getDashboardOverview(targetLoc),
+            api.getAppointments(targetLoc),
+          ]);
+          setDashboard(dash);
+          setAppointments(appts);
+          break;
+        }
+        case 'calendar': {
+          const [appts, custs] = await Promise.all([
+            api.getAppointments(targetLoc),
+            api.getCustomers(),
+          ]);
+          setAppointments(appts);
+          setCustomers(custs);
+          break;
+        }
+        case 'queue': {
+          const [q, custs] = await Promise.all([
+            targetLoc ? api.getQueueBoard(targetLoc) : Promise.resolve(queueTokens),
+            api.getCustomers(),
+          ]);
+          if (targetLoc) setQueueTokens(q);
+          setCustomers(custs);
+          break;
+        }
+        case 'customers': {
+          const [custs, appts, invs] = await Promise.all([
+            api.getCustomers(),
+            api.getAppointments(targetLoc),
+            api.getSalesInvoices(targetLoc),
+          ]);
+          setCustomers(custs);
+          setAppointments(appts);
+          setInvoices(invs);
+          break;
+        }
+        case 'finance': {
+          const [invs, prods, custs] = await Promise.all([
+            api.getSalesInvoices(targetLoc),
+            api.getProducts(targetLoc),
+            api.getCustomers(),
+          ]);
+          setInvoices(invs);
+          setProducts(prods);
+          setCustomers(custs);
+          break;
+        }
+        case 'products': {
+          const prods = await api.getProducts(targetLoc);
+          setProducts(prods);
+          break;
+        }
+        case 'services': {
+          const svcs = await api.getServices();
+          setServices(svcs);
+          break;
+        }
+        case 'staff': {
+          const stfs = await api.getStaff();
+          setStaffList(stfs);
+          break;
+        }
+        case 'locations': {
+          const [locs, branding] = await Promise.all([
+            api.getLocations(),
+            api.getClinicBranding().catch(() => clinicBranding),
+          ]);
+          setLocations(locs);
+          setClinicBranding(branding);
+          break;
+        }
+        case 'messages':
+        case 'promotions':
+        case 'integrations': {
+          const custs = await api.getCustomers();
+          setCustomers(custs);
+          break;
+        }
+        default:
+          break;
+      }
+    } catch {
+      // Non-fatal background slice refresh
+    }
+  };
+
+  const navigateTo = (mod: NavModuleKey) => {
+    setActiveNav(mod);
+    setHashRoute(getNavBaseHash(mod));
+    if (liveConnected) {
+      void syncModuleSlice(mod, activeLocationId);
+    }
+  };
+
   const refreshNotifications = async () => {
     try {
       const res = await api.get<{ unreadCount: number; items: Array<{ id: string; title: string; body: string; linkPath: string | null; isRead: boolean; createdAt: string }> }>('/notifications');
+      const hadNew = res.unreadCount > prevUnreadRef.current;
+      prevUnreadRef.current = res.unreadCount;
       setUnreadNotifs(res.unreadCount);
       setNotifItems(res.items);
+      if (hadNew && liveConnected) {
+        void syncModuleSlice(activeNav, activeLocationId);
+      }
     } catch {
       // Non-fatal background poll
     }
@@ -296,6 +411,7 @@ export function App() {
       setAppointments(appts);
       setInvoices(invs);
       setClinicBranding(branding);
+      prevUnreadRef.current = notifRes.unreadCount;
       setUnreadNotifs(notifRes.unreadCount);
       setNotifItems(notifRes.items);
       if (targetLoc) {
@@ -333,11 +449,13 @@ export function App() {
     };
   }, []);
 
+  useRealtimePoll(() => refreshNotifications(), 15000, liveConnected);
+  useRealtimePoll(() => syncModuleSlice(activeNav, activeLocationId), 12000, liveConnected && activeNav !== 'queue');
+
   useEffect(() => {
     if (!liveConnected) return;
-    const timer = window.setInterval(() => { void refreshNotifications(); }, 60000);
-    return () => window.clearInterval(timer);
-  }, [liveConnected]);
+    void syncModuleSlice(activeNav, activeLocationId);
+  }, [activeNav]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -712,7 +830,7 @@ export function App() {
             <Search className="h-4 w-4" />
           </button>
           <span className="hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
-            <Sparkles className="h-3 w-3" /> {liveConnected ? 'API Live (MySQL)' : 'Mode Pratinjau'}
+            <Sparkles className="h-3 w-3" /> {liveConnected ? 'API Live • Real-Time' : 'Mode Pratinjau'}
           </span>
           <div className="relative">
             <button
@@ -932,7 +1050,7 @@ export function App() {
               onOpenFinance={() => navigateTo('finance')}
             />
           )}
-          {activeNav === 'queue' && <QueueBoardView tokens={queueTokens} customers={customers} activeLocationId={activeLocationId} liveConnected={liveConnected} onTransition={handleQueueTransition} onRefresh={() => syncFromApi(activeLocationId)} />}
+          {activeNav === 'queue' && <QueueBoardView tokens={queueTokens} customers={customers} activeLocationId={activeLocationId} liveConnected={liveConnected} onTransition={handleQueueTransition} onRefresh={() => refreshQueueOnly(activeLocationId)} />}
           {activeNav === 'messages' && <MessageHubView customers={customers} liveConnected={liveConnected} />}
           {activeNav === 'customers' && (
             <CustomersView

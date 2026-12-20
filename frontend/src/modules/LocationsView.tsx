@@ -5,6 +5,7 @@ import { DEFAULT_BRANDING } from '../components/ClinicLetterhead';
 import { KrelosesToolbar, exportRowsToCsv } from '../components/KrelosesToolbar';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface LocationsViewProps {
   locations: LocationItem[];
@@ -87,7 +88,7 @@ export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveCon
   const [queueConfigs, setQueueConfigs] = useState<QueueConfigRow[]>([]);
   const [qCfgForm, setQCfgForm] = useState({ locationId: locations[0]?.id ?? '', queuePrefix: 'A', soundEnabled: true, displayWelcomeText: 'Selamat Datang di Klinik Assya', autoCallNext: false });
 
-  const loadSubmodules = async () => {
+  const loadSubmodules = async (listsOnly = false) => {
     if (!liveConnected) return;
     const [facs, cds, st, qcfgs] = await Promise.all([
       api.get<FacilityRow[]>('/facilities'),
@@ -99,7 +100,7 @@ export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveCon
     setClosedDates(cds);
     setStaticRows(st);
     setQueueConfigs(qcfgs);
-    if (qcfgs[0]) {
+    if (!listsOnly && qcfgs[0]) {
       setQCfgForm({
         locationId: qcfgs[0].locationId,
         queuePrefix: qcfgs[0].queuePrefix,
@@ -113,6 +114,8 @@ export const LocationsView: React.FC<LocationsViewProps> = ({ locations, liveCon
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  useRealtimePoll(() => loadSubmodules(true), 20000, liveConnected);
 
   useEffect(() => {
     if (clinicBranding) setBrandingForm(clinicBranding);

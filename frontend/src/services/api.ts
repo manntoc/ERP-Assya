@@ -11,6 +11,7 @@ import type {
   SessionContext,
   StaffItem,
 } from '../types/erp';
+import { emitRealtimeMutation } from '../utils/realtimeSync';
 
 const API_BASE = '/api/v1';
 
@@ -149,6 +150,7 @@ class ApiClient {
     if (!res.ok) {
       throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
     }
+    emitRealtimeMutation(path);
     return json.data as T;
   }
 
@@ -175,6 +177,10 @@ class ApiClient {
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
+    }
+    const method = (init?.method || 'GET').toUpperCase();
+    if (method !== 'GET' && !path.startsWith('/auth/') && !path.endsWith('/reveal-cost')) {
+      emitRealtimeMutation(path);
     }
     return json.data as T;
   }

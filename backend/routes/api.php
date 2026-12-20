@@ -359,6 +359,10 @@ Route::prefix('v1')->group(function () {
         Route::put('/integrations/satusehat/config', [DashboardReportController::class, 'updateSatusehatConfig'])->middleware('rbac:INT,satusehat,CONFIGURE');
         Route::get('/integrations/media-storage/config', [DashboardReportController::class, 'mediaStorageConfig'])->middleware('rbac:LOC,branch,UPDATE');
         Route::put('/integrations/media-storage/config', [DashboardReportController::class, 'updateMediaStorageConfig'])->middleware('rbac:LOC,branch,UPDATE');
+        Route::get('/integrations/ai-formatter/config', [DashboardReportController::class, 'aiFormatterConfig'])->middleware('rbac:LOC,branch,UPDATE');
+        Route::put('/integrations/ai-formatter/config', [DashboardReportController::class, 'updateAiFormatterConfig'])->middleware('rbac:LOC,branch,UPDATE');
+        Route::get('/integrations/ai-formatter/models', [DashboardReportController::class, 'aiFormatterModels'])->middleware('rbac:LOC,branch,UPDATE');
+        Route::post('/integrations/ai-formatter/test', [DashboardReportController::class, 'testAiFormatter'])->middleware('rbac:LOC,branch,UPDATE');
         Route::get('/integrations/satusehat', [DashboardReportController::class, 'satusehatLogs']);
         Route::post('/integrations/satusehat/sync', [DashboardReportController::class, 'syncSatusehat'])->middleware('rbac:INT,satusehat,CONFIGURE');
         Route::get('/notifications', [DashboardReportController::class, 'notifications']);

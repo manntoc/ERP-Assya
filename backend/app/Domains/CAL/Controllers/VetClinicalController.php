@@ -278,7 +278,7 @@ class VetClinicalController extends Controller
             'category' => ['required', 'in:MEDICATION,FLUID_THERAPY,FEEDING,VITALS,NURSING'],
             'instruction' => ['required', 'string', 'max:255'],
             'dosageNotes' => ['nullable', 'string', 'max:160'],
-            'temperatureC' => ['nullable', 'numeric', 'min:25', 'max:46'],
+            'temperatureC' => ['nullable', 'numeric', 'min:10', 'max:50'],
             'weightKg' => ['nullable', 'numeric', 'min:0', 'max:999'],
             'heartRateBpm' => ['nullable', 'integer', 'min:1', 'max:500'],
             'respRateBpm' => ['nullable', 'integer', 'min:1', 'max:300'],
@@ -291,6 +291,9 @@ class VetClinicalController extends Controller
             'billableQty' => ['nullable', 'numeric', 'gt:0'],
             'autoBillOnDone' => ['nullable', 'boolean'],
             'taskStatus' => ['nullable', 'in:PENDING,DONE,SKIPPED'],
+        ], [
+            'temperatureC.min' => 'Suhu tubuh (°C) minimal 10°C (atau kosongkan jika tidak diukur).',
+            'temperatureC.max' => 'Suhu tubuh (°C) maksimal 50°C.',
         ]);
 
         $status = $validated['taskStatus'] ?? 'PENDING';
@@ -352,13 +355,16 @@ class VetClinicalController extends Controller
 
         $validated = $request->validate([
             'taskStatus' => ['sometimes', 'in:PENDING,DONE,SKIPPED'],
-            'temperatureC' => ['nullable', 'numeric', 'min:25', 'max:46'],
+            'temperatureC' => ['nullable', 'numeric', 'min:10', 'max:50'],
             'weightKg' => ['nullable', 'numeric', 'min:0', 'max:999'],
             'heartRateBpm' => ['nullable', 'integer', 'min:1', 'max:500'],
             'respRateBpm' => ['nullable', 'integer', 'min:1', 'max:300'],
             'appetiteStatus' => ['nullable', 'in:NORMAL,LOW,NONE,ASSISTED'],
             'eliminationNotes' => ['nullable', 'string', 'max:160'],
             'clinicalNotes' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'temperatureC.min' => 'Suhu tubuh (°C) minimal 10°C (atau kosongkan jika tidak diukur).',
+            'temperatureC.max' => 'Suhu tubuh (°C) maksimal 50°C.',
         ]);
 
         $nextStatus = $validated['taskStatus'] ?? $row->task_status;

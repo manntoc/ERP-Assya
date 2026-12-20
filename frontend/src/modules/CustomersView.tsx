@@ -8,6 +8,7 @@ import { QrCodePreview } from '../components/QrCodePreview';
 import { ScanCardOcrModal } from '../components/ScanCardOcrModal';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface CustomersViewProps {
   customers: CustomerItem[];
@@ -146,23 +147,27 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     setCreditLedger(rows);
   };
 
-  const loadSelfReg = async () => {
+  const loadSelfReg = async (submissionsOnly = false) => {
     if (!liveConnected) return;
     const data = await api.get<{
       defaultSlug?: string;
       config: { locationId: string | null; publicSlug: string; requireApproval: boolean; isEnabled: boolean } | null;
       submissions: SelfRegSubmission[];
     }>('/self-registrations');
-    if (data.config) {
-      setSelfSlug(data.config.publicSlug);
-      setSelfLocId(data.config.locationId ?? locations[0]?.id ?? '');
-      setSelfRequireApproval(data.config.requireApproval);
-      setSelfEnabled(data.config.isEnabled);
-    } else if (data.defaultSlug) {
-      setSelfSlug(data.defaultSlug);
+    if (!submissionsOnly) {
+      if (data.config) {
+        setSelfSlug(data.config.publicSlug);
+        setSelfLocId(data.config.locationId ?? locations[0]?.id ?? '');
+        setSelfRequireApproval(data.config.requireApproval);
+        setSelfEnabled(data.config.isEnabled);
+      } else if (data.defaultSlug) {
+        setSelfSlug(data.defaultSlug);
+      }
     }
     setSelfSubs(data.submissions);
   };
+
+  useRealtimePoll(() => loadSelfReg(true), 12000, liveConnected);
 
   React.useEffect(() => {
     void loadSelfReg();

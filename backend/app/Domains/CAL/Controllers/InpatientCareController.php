@@ -5,6 +5,7 @@ namespace App\Domains\CAL\Controllers;
 use App\Domains\CAL\Services\InpatientBillingService;
 use App\Domains\CAL\Services\OutboundMessagingService;
 use App\Domains\IAM\Services\AuditLogger;
+use App\Domains\INT\Services\AiReportFormatterService;
 use App\Domains\INT\Services\MediaStorageService;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
@@ -401,6 +402,81 @@ class InpatientCareController extends Controller
         ]);
     }
 
+    /**
+     * Normalize stored multi-media attachments on an inpatient_daily_reports row,
+     * falling back cleanly to legacy single photo_url records.
+     *
+     * @return array<int, array{url: string, name: string, mimeType: string, sizeBytes: int}>
+     */
+    public static function normalizeDailyMediaItems(object $row): array
+    {
+        $decoded = isset($row->media_urls_json) && $row->media_urls_json
+            ? json_decode((string) $row->media_urls_json, true)
+            : null;
+        if (is_array($decoded) && ! empty($decoded)) {
+            return array_values(array_filter(array_map(static function ($item) {
+                if (! is_array($item) || empty($item['url'])) {
+                    return null;
+                }
+                return [
+                    'url' => (string) $item['url'],
+                    'name' => (string) ($item['name'] ?? 'Lampiran'),
+                    'mimeType' => (string) ($item['mimeType'] ?? 'image/jpeg'),
+                    'sizeBytes' => (int) ($item['sizeBytes'] ?? 0),
+                ];
+            }, $decoded)));
+        }
+        if (! empty($row->photo_url)) {
+            return [[
+                'url' => (string) $row->photo_url,
+                'name' => 'Foto Kondisi',
+                'mimeType' => 'image/jpeg',
+                'sizeBytes' => 0,
+            ]];
+        }
+        return [];
+    }
+
+    /**
+     * Normalize AI-formatted structured sections on an inpatient_daily_reports row.
+     *
+     * @return array{formattedGreeting: string|null, formattedIntro: string|null, formattedSections: array<int, array{title: string, items: array<int, string>}>, formattedClosing: string|null, formattedText: string|null, aiModelUsed: string|null, aiTokensUsed: int|null}
+     */
+    public static function normalizeDailyFormattedPayload(object $row): array
+    {
+        $decoded = isset($row->formatted_sections_json) && $row->formatted_sections_json
+            ? json_decode((string) $row->formatted_sections_json, true)
+            : null;
+
+        $greeting = is_array($decoded) && ! empty($decoded['greeting']) ? (string) $decoded['greeting'] : null;
+        $intro = is_array($decoded) && ! empty($decoded['intro']) ? (string) $decoded['intro'] : null;
+        $closing = is_array($decoded) && ! empty($decoded['closing']) ? (string) $decoded['closing'] : null;
+        $rawSections = is_array($decoded)
+            ? (isset($decoded['sections']) && is_array($decoded['sections']) ? $decoded['sections'] : (array_is_list($decoded) ? $decoded : []))
+            : [];
+
+        $sections = [];
+        foreach ($rawSections as $sec) {
+            if (! is_array($sec) || empty($sec['title']) || empty($sec['items']) || ! is_array($sec['items'])) {
+                continue;
+            }
+            $sections[] = [
+                'title' => (string) $sec['title'],
+                'items' => array_values(array_map('strval', $sec['items'])),
+            ];
+        }
+
+        return [
+            'formattedGreeting' => $greeting,
+            'formattedIntro' => $intro,
+            'formattedSections' => $sections,
+            'formattedClosing' => $closing,
+            'formattedText' => isset($row->formatted_report_text) && $row->formatted_report_text ? (string) $row->formatted_report_text : null,
+            'aiModelUsed' => isset($row->ai_model_used) && $row->ai_model_used ? (string) $row->ai_model_used : null,
+            'aiTokensUsed' => isset($row->ai_tokens_used) && $row->ai_tokens_used !== null ? (int) $row->ai_tokens_used : null,
+        ];
+    }
+
     public static function fetchDailyReports(string $tenantId, string $appointmentId)
     {
         return DB::table('inpatient_daily_reports as idr')
@@ -411,20 +487,31 @@ class InpatientCareController extends Controller
             ->orderByDesc('idr.report_date')
             ->orderByDesc('idr.created_at')
             ->get()
-            ->map(fn ($r) => [
-                'id' => $r->id,
-                'reportDate' => $r->report_date,
-                'reportPeriod' => $r->report_period,
-                'moodStatus' => $r->mood_status,
-                'appetiteStatus' => $r->appetite_status,
-                'temperatureC' => $r->temperature_c !== null ? (float) $r->temperature_c : null,
-                'weightKg' => $r->weight_kg !== null ? (float) $r->weight_kg : null,
-                'summaryText' => $r->summary_text,
-                'photoUrl' => $r->photo_url,
-                'sentViaWhatsapp' => (bool) $r->sent_via_whatsapp,
-                'authorName' => $r->st_first ? trim("{$r->st_first} {$r->st_last}") : 'Tim Medis',
-                'createdAt' => Carbon::parse($r->created_at)->toIso8601String(),
-            ]);
+            ->map(function ($r) {
+                $formatted = self::normalizeDailyFormattedPayload($r);
+                return [
+                    'id' => $r->id,
+                    'reportDate' => $r->report_date,
+                    'reportPeriod' => $r->report_period,
+                    'moodStatus' => $r->mood_status,
+                    'appetiteStatus' => $r->appetite_status,
+                    'temperatureC' => $r->temperature_c !== null ? (float) $r->temperature_c : null,
+                    'weightKg' => $r->weight_kg !== null ? (float) $r->weight_kg : null,
+                    'summaryText' => $r->summary_text,
+                    'formattedGreeting' => $formatted['formattedGreeting'],
+                    'formattedIntro' => $formatted['formattedIntro'],
+                    'formattedSections' => $formatted['formattedSections'],
+                    'formattedClosing' => $formatted['formattedClosing'],
+                    'formattedText' => $formatted['formattedText'],
+                    'aiModelUsed' => $formatted['aiModelUsed'],
+                    'aiTokensUsed' => $formatted['aiTokensUsed'],
+                    'photoUrl' => $r->photo_url,
+                    'mediaItems' => self::normalizeDailyMediaItems($r),
+                    'sentViaWhatsapp' => (bool) $r->sent_via_whatsapp,
+                    'authorName' => $r->st_first ? trim("{$r->st_first} {$r->st_last}") : 'Tim Medis',
+                    'createdAt' => Carbon::parse($r->created_at)->toIso8601String(),
+                ];
+            });
     }
 
     public function storeDailyReport(
@@ -433,15 +520,17 @@ class InpatientCareController extends Controller
         OutboundMessagingService $dispatcher,
         MediaStorageService $storage,
         InpatientBillingService $billing,
+        AiReportFormatterService $aiFormatter,
     ): JsonResponse {
         $ctx = $request->attributes->get('authContext');
         $appt = DB::table('appointments as a')
             ->join('customers as c', 'c.id', '=', 'a.customer_id')
             ->leftJoin('customer_sub_accounts as sa', 'sa.id', '=', 'a.sub_account_id')
+            ->leftJoin('services as s', 's.id', '=', 'a.service_id')
             ->where('a.id', $appointmentId)
             ->where('a.tenant_id', $ctx['tenantId'])
             ->whereNull('a.deleted_at')
-            ->select('a.*', 'c.first_name as cust_first', 'c.last_name as cust_last', 'sa.name as pet_name')
+            ->select('a.*', 'c.first_name as cust_first', 'c.last_name as cust_last', 'sa.name as pet_name', 'sa.species as pet_species', 's.name as service_name')
             ->firstOrFail();
 
         $validated = $request->validate([
@@ -449,20 +538,46 @@ class InpatientCareController extends Controller
             'reportPeriod' => ['required', 'in:PAGI,SORE,MALAM'],
             'moodStatus' => ['nullable', 'string', 'max:60'],
             'appetiteStatus' => ['nullable', 'in:NORMAL,LOW,NONE,ASSISTED'],
-            'temperatureC' => ['nullable', 'numeric', 'min:25', 'max:46'],
+            'temperatureC' => ['nullable', 'numeric', 'min:10', 'max:50'],
             'weightKg' => ['nullable', 'numeric', 'min:0', 'max:999'],
             'summaryText' => ['required', 'string', 'max:2000'],
             'photoUrl' => ['nullable', 'string', 'max:500'],
-            'photo' => ['nullable', 'file', 'max:10240'],
+            'photo' => ['nullable', 'file', 'max:15360', 'mimetypes:image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,video/mp4,video/quicktime,video/webm,application/pdf'],
+            'photos' => ['nullable', 'array', 'max:10'],
+            'photos.*' => ['file', 'max:15360', 'mimetypes:image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,video/mp4,video/quicktime,video/webm,application/pdf'],
             'sendWhatsApp' => ['nullable'],
             'includeRunningBill' => ['nullable'],
+        ], [
+            'temperatureC.numeric' => 'Suhu tubuh (°C) harus berupa angka (mis. 38.5).',
+            'temperatureC.min' => 'Suhu tubuh (°C) minimal 10°C (atau kosongkan jika tidak diukur).',
+            'temperatureC.max' => 'Suhu tubuh (°C) maksimal 50°C.',
+            'weightKg.numeric' => 'Berat badan (kg) harus berupa angka.',
+            'weightKg.min' => 'Berat badan (kg) tidak boleh negatif.',
+            'photos.max' => 'Maksimal 10 foto/file per laporan.',
         ]);
 
-        $photoUrl = $validated['photoUrl'] ?? null;
+        $uploadedFiles = [];
+        if ($request->hasFile('photos')) {
+            $batch = $request->file('photos');
+            $uploadedFiles = is_array($batch) ? $batch : [$batch];
+        }
         if ($request->hasFile('photo')) {
+            $uploadedFiles[] = $request->file('photo');
+        }
+
+        $mediaItems = [];
+        foreach ($uploadedFiles as $file) {
+            if (! $file) {
+                continue;
+            }
             try {
-                $stored = $storage->storeUploadedFile($request->file('photo'), $ctx['tenantId'], 'inpatient-daily');
-                $photoUrl = $stored['url'];
+                $stored = $storage->storeUploadedFile($file, $ctx['tenantId'], 'inpatient-daily');
+                $mediaItems[] = [
+                    'url' => $stored['url'],
+                    'name' => $file->getClientOriginalName() ?: 'Lampiran',
+                    'mimeType' => $stored['mimeType'],
+                    'sizeBytes' => $stored['sizeBytes'],
+                ];
             } catch (\Throwable $e) {
                 return response()->json([
                     'success' => false,
@@ -471,9 +586,29 @@ class InpatientCareController extends Controller
             }
         }
 
+        $firstImage = collect($mediaItems)->first(fn ($m) => str_starts_with($m['mimeType'], 'image/'));
+        $photoUrl = $firstImage['url'] ?? ($mediaItems[0]['url'] ?? ($validated['photoUrl'] ?? null));
+
         $reportDate = ! empty($validated['reportDate']) ? Carbon::parse($validated['reportDate'])->toDateString() : now()->toDateString();
         $sendWa = filter_var($validated['sendWhatsApp'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $includeBill = filter_var($validated['includeRunningBill'] ?? true, FILTER_VALIDATE_BOOLEAN);
+
+        // Extract vitals automatically from raw note if paramedic left Suhu / Berat blank
+        $parsedVitals = $aiFormatter->extractVitalsFromText($validated['summaryText']);
+        $effectiveTemp = $validated['temperatureC'] ?? $parsedVitals['temperatureC'];
+        $effectiveWeight = $validated['weightKg'] ?? $parsedVitals['weightKg'];
+
+        $aiResult = $aiFormatter->formatReport($ctx['tenantId'], [
+            'petName' => $appt->pet_name ?: 'Anabul',
+            'species' => $appt->pet_species ?: 'hewan peliharaan',
+            'serviceName' => $appt->service_name ?: ($appt->queue_stage === 'INPATIENT' ? 'rawat inap' : 'perawatan klinik'),
+            'reportPeriod' => $validated['reportPeriod'],
+            'moodStatus' => $validated['moodStatus'] ?? null,
+            'appetiteStatus' => $validated['appetiteStatus'] ?? null,
+            'temperatureC' => $effectiveTemp !== null ? (float) $effectiveTemp : null,
+            'weightKg' => $effectiveWeight !== null ? (float) $effectiveWeight : null,
+            'rawNote' => $validated['summaryText'],
+        ]);
 
         $dispatchStatus = null;
         $messageId = null;
@@ -481,19 +616,29 @@ class InpatientCareController extends Controller
         if ($sendWa) {
             $ownerName = trim("{$appt->cust_first} {$appt->cust_last}");
             $petName = $appt->pet_name ?: 'Anabul';
-            $lines = [
-                "Halo {$ownerName}, berikut *Laporan Kondisi Rawat Inap {$validated['reportPeriod']}* untuk *{$petName}* ({$reportDate}):",
-                "- Mood/Aktivitas: " . ($validated['moodStatus'] ?? 'Stabil'),
-                "- Nafsu Makan: " . ($validated['appetiteStatus'] ?? '-'),
-            ];
-            if (! empty($validated['temperatureC']) || ! empty($validated['weightKg'])) {
-                $lines[] = '- Vital: ' . trim(
-                    (! empty($validated['temperatureC']) ? "Suhu {$validated['temperatureC']}°C " : '')
-                    . (! empty($validated['weightKg']) ? "Berat {$validated['weightKg']} kg" : '')
-                );
+            if ($aiResult['usedAi'] && ! empty($aiResult['formattedText'])) {
+                $lines = [$aiResult['formattedText']];
+            } else {
+                $lines = [
+                    "Halo {$ownerName}, berikut *Laporan Kondisi Rawat Inap {$validated['reportPeriod']}* untuk *{$petName}* ({$reportDate}):",
+                    "- Mood/Aktivitas: " . ($validated['moodStatus'] ?? 'Stabil'),
+                    "- Nafsu Makan: " . ($validated['appetiteStatus'] ?? '-'),
+                ];
+                if ($effectiveTemp !== null || $effectiveWeight !== null) {
+                    $lines[] = '- Vital: ' . trim(
+                        ($effectiveTemp !== null ? "Suhu {$effectiveTemp}°C " : '')
+                        . ($effectiveWeight !== null ? "Berat {$effectiveWeight} kg" : '')
+                    );
+                }
+                $lines[] = "- Catatan Dokter: {$validated['summaryText']}";
             }
-            $lines[] = "- Catatan Dokter: {$validated['summaryText']}";
-            if ($photoUrl) {
+            if (! empty($mediaItems)) {
+                if (count($mediaItems) === 1) {
+                    $lines[] = "- Foto/Lampiran kondisi: {$mediaItems[0]['url']}";
+                } else {
+                    $lines[] = '- Foto/Lampiran kondisi (' . count($mediaItems) . ' file): ' . implode(' | ', array_column($mediaItems, 'url'));
+                }
+            } elseif ($photoUrl) {
                 $lines[] = "- Foto kondisi: {$photoUrl}";
             }
             if ($includeBill) {
@@ -549,10 +694,20 @@ class InpatientCareController extends Controller
             'report_period' => $validated['reportPeriod'],
             'mood_status' => $validated['moodStatus'] ?? null,
             'appetite_status' => $validated['appetiteStatus'] ?? null,
-            'temperature_c' => $validated['temperatureC'] ?? null,
-            'weight_kg' => $validated['weightKg'] ?? null,
+            'temperature_c' => $effectiveTemp,
+            'weight_kg' => $effectiveWeight,
             'summary_text' => $validated['summaryText'],
+            'formatted_sections_json' => ! empty($aiResult['sections']) ? json_encode([
+                'greeting' => $aiResult['greeting'],
+                'intro' => $aiResult['intro'],
+                'sections' => $aiResult['sections'],
+                'closing' => $aiResult['closing'],
+            ]) : null,
+            'formatted_report_text' => $aiResult['usedAi'] ? $aiResult['formattedText'] : null,
+            'ai_model_used' => $aiResult['modelUsed'],
+            'ai_tokens_used' => $aiResult['totalTokens'] > 0 ? $aiResult['totalTokens'] : null,
             'photo_url' => $photoUrl,
+            'media_urls_json' => ! empty($mediaItems) ? json_encode($mediaItems) : null,
             'sent_via_whatsapp' => $sendWa && $dispatchStatus === 'SENT',
             'message_id' => $messageId,
             'created_by_staff_id' => $ctx['staffId'],
@@ -564,6 +719,12 @@ class InpatientCareController extends Controller
             'data' => [
                 'id' => $reportId,
                 'photoUrl' => $photoUrl,
+                'mediaItems' => $mediaItems,
+                'usedAi' => $aiResult['usedAi'],
+                'aiModelUsed' => $aiResult['modelUsed'],
+                'aiTokensUsed' => $aiResult['totalTokens'],
+                'formattedText' => $aiResult['formattedText'],
+                'formattedSections' => $aiResult['sections'],
                 'sentViaWhatsapp' => $sendWa && $dispatchStatus === 'SENT',
                 'whatsappStatus' => $dispatchStatus,
             ],

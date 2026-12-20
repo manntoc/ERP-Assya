@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ClipboardList, Clock, ExternalLink, RefreshCw, SkipForward, Sparkles } from 'lucide-react';
 import type { LocationItem } from '../types/erp';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface NurseStationTask {
   id: string;
@@ -65,6 +66,8 @@ export const InpatientNurseStation: React.FC<InpatientNurseStationProps> = ({
   useEffect(() => {
     void loadStation();
   }, [liveConnected, locationId, wardZone, statusFilter]);
+
+  useRealtimePoll(() => loadStation(), 12000, liveConnected);
 
   const handleTaskAction = async (task: NurseStationTask, nextStatus: 'DONE' | 'SKIPPED') => {
     if (!liveConnected) return;

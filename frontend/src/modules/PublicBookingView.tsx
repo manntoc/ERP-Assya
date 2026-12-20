@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, KeyRound, MapPin, PawPrint, Plus, Stethoscope, Trash2, User, UserCheck } from 'lucide-react';
+import { emitRealtimeMutation } from '../utils/realtimeSync';
 
 interface PublicBookingViewProps {
   slug: string;
@@ -184,6 +185,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({ slug }) =>
       if (!res.ok || !json?.data) {
         throw new Error(json?.error?.message || 'Booking gagal dikirim.');
       }
+      emitRealtimeMutation('public-booking');
       setReceipt(json.data as BookingReceipt);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Terjadi kesalahan saat mengirim booking.');

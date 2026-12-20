@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Monitor, PhoneCall, CheckCircle2, Play, Plus, RefreshCw, SkipForward, CreditCard, X } from 'lucide-react';
 import type { CustomerItem, QueueTokenItem } from '../types/erp';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface QueueBoardViewProps {
   tokens: QueueTokenItem[];
@@ -35,13 +36,9 @@ export const QueueBoardView: React.FC<QueueBoardViewProps> = ({
   const [walkSubId, setWalkSubId] = useState(customers[0]?.subAccounts[0]?.id ?? '');
   const [walkLane, setWalkLane] = useState<'CONSULTATION' | 'GROOMING' | 'PAYMENT'>('CONSULTATION');
 
-  useEffect(() => {
-    if (!autoSync || !onRefresh) return;
-    const timer = window.setInterval(() => {
-      void onRefresh();
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [autoSync, onRefresh]);
+  useRealtimePoll(() => {
+    if (onRefresh) return onRefresh();
+  }, 3000, autoSync && Boolean(onRefresh));
 
   const activeCalled = tokens.find((t) => t.status === 'CALLED') ?? tokens.find((t) => t.status === 'IN_SERVICE');
   const waitingList = tokens.filter((t) => t.status === 'WAITING').slice(0, 6);

@@ -3,6 +3,7 @@ import { BarChart3, Download, Play } from 'lucide-react';
 import type { LocationItem } from '../types/erp';
 import { exportRowsToCsv } from '../components/KrelosesToolbar';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface ReportsViewProps {
   locations: LocationItem[];
@@ -20,19 +21,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ locations, liveConnect
   const [locationId, setLocationId] = useState('');
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
 
-  useEffect(() => {
-    if (!liveConnected) return;
-    void api.get<Record<string, string[]>>('/reports/catalog').then(setCatalog);
-  }, [liveConnected]);
-
-  const runSelectedReport = async (key: string, locOverride?: string) => {
+  const runSelectedReport = async (key: string, locOverride?: string, silent = false) => {
     setSelectedReport(key);
     if (!liveConnected) return;
     const locParam = locOverride !== undefined ? locOverride : locationId;
-    const url = `/reports/run?reportKey=${encodeURIComponent(key)}${locParam ? `&locationId=${encodeURIComponent(locParam)}` : ''}`;
+    const url = `/reports/run?reportKey=${encodeURIComponent(key)}${locParam ? `&locationId=${encodeURIComponent(locParam)}` : ''}${silent ? '&silent=1' : ''}`;
     const res = await api.get<{ reportKey: string; rows: Array<Record<string, unknown>> }>(url);
     setRows(res.rows);
   };
+
+  useEffect(() => {
+    if (!liveConnected) return;
+    void api.get<Record<string, string[]>>('/reports/catalog').then(setCatalog);
+    void runSelectedReport(selectedReport, locationId, true);
+  }, [liveConnected]);
+
+  useRealtimePoll(() => runSelectedReport(selectedReport, locationId, true), 20000, liveConnected);
 
   const headers = rows[0] ? Object.keys(rows[0]) : [];
 

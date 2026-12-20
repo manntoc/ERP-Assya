@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class PublicSelfPortalTest extends TestCase
@@ -174,5 +177,118 @@ class PublicSelfPortalTest extends TestCase
             ]);
         // Without EMAIL SMTP configured on fresh seed, returns clear 422 message (or 200 if HTTP gateway configured)
         $this->assertContains($emailFail->status(), [200, 422]);
+
+        // 9. Daily report with multi-file upload saved on a non-INPATIENT booking accepts >= 10°C and shows on Owner Portal
+        Storage::fake('public');
+        $dailyRes = $this->withHeader('Authorization', "Bearer {$token}")
+            ->post("/api/v1/appointments/{$apptId}/daily-reports", [
+                'reportPeriod' => 'PAGI',
+                'moodStatus' => 'STABIL',
+                'appetiteStatus' => 'NORMAL',
+                'temperatureC' => 10.2,
+                'weightKg' => 3.5,
+                'summaryText' => 'Kondisi stabil di ruang observasi.',
+                'sendWhatsApp' => '0',
+                'includeRunningBill' => '0',
+                'photos' => [
+                    UploadedFile::fake()->create('kamera-1.jpg', 64, 'image/jpeg'),
+                    UploadedFile::fake()->create('hasil-lab.pdf', 32, 'application/pdf'),
+                ],
+            ]);
+        $dailyRes->assertCreated()
+            ->assertJsonCount(2, 'data.mediaItems');
+
+        $portalJwt = $portalAuth->json('data.portalToken');
+        $portalDash = $this->withHeader('Authorization', "Bearer {$portalJwt}")
+            ->getJson('/api/v1/public/owner-portal/assya-clinic/dashboard');
+        $portalDash->assertOk();
+        $matchingReports = collect($portalDash->json('data.pets'))
+            ->flatMap(fn ($p) => $p['dailyReports'] ?? []);
+        $targetReport = $matchingReports->firstWhere('summaryText', 'Kondisi stabil di ruang observasi.');
+        $this->assertNotNull($targetReport);
+        $this->assertCount(2, $targetReport['mediaItems'] ?? []);
+
+        // 10. Geraikita AI Formatter configuration, A/B test, vitals auto-extraction, and structured Portal output
+        $aiStructuredJson = json_encode([
+            'intro' => 'Update kondisi kucing Ming pemeriksaan grooming dan kontrol hari ini:',
+            'sections' => [
+                ['title' => 'Data Pemeriksaan', 'items' => ['Suhu tubuh: 38,5°C.', 'Berat badan: 6,5 kg.', 'Kantung kemih teraba kecil dan normal.']],
+                ['title' => 'Pemeriksaan Fisik', 'items' => ['Mata normal.', 'Telinga sedikit kotor dan berminyak.']],
+                ['title' => 'Kondisi Umum', 'items' => ['Secara keseluruhan kondisi Ming cukup baik.']],
+            ],
+        ]);
+
+        Http::fake([
+            'https://ai.geraikita.com/v1/models' => Http::response([
+                'data' => [
+                    ['id' => 'gemini-3.8-flash-token'],
+                    ['id' => 'deepseek-v4-flash'],
+                ],
+            ], 200),
+            'https://ai.geraikita.com/v1/chat/completions' => Http::response([
+                'choices' => [
+                    ['message' => ['content' => $aiStructuredJson]],
+                ],
+                'usage' => [
+                    'prompt_tokens' => 480,
+                    'completion_tokens' => 240,
+                    'total_tokens' => 720,
+                ],
+            ], 200),
+        ]);
+
+        $saveAi = $this->withHeader('Authorization', "Bearer {$token}")
+            ->putJson('/api/v1/integrations/ai-formatter/config', [
+                'provider' => 'GERAIKITA',
+                'baseUrl' => 'https://ai.geraikita.com/v1',
+                'modelId' => 'gemini-3.8-flash-token',
+                'apiKey' => 'gk-test-key-12345',
+                'isActive' => true,
+            ]);
+        $saveAi->assertOk()
+            ->assertJsonPath('data.hasApiKey', true)
+            ->assertJsonPath('data.modelId', 'gemini-3.8-flash-token');
+
+        $modelsRes = $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson('/api/v1/integrations/ai-formatter/models');
+        $modelsRes->assertOk()
+            ->assertJsonPath('data.0.id', 'gemini-3.8-flash-token')
+            ->assertJsonPath('data.0.billingMode', 'PER_TOKEN');
+
+        $abRes = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson('/api/v1/integrations/ai-formatter/test', [
+                'modelId' => 'gemini-3.8-flash-token',
+                'rawNote' => 'Pemeriksaan : Suhu 38.5, bb 6.5 kg, Kondisi mata normal, kondisi telinga kotor sedikit berminyak',
+            ]);
+        $abRes->assertOk()
+            ->assertJsonPath('data.usedAi', true)
+            ->assertJsonPath('data.billingMode', 'PER_TOKEN')
+            ->assertJsonPath('data.totalTokens', 720)
+            ->assertJsonPath('data.estimatedGp', 10);
+
+        $aiDailyRes = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/v1/appointments/{$apptId}/daily-reports", [
+                'reportPeriod' => 'SORE',
+                'moodStatus' => 'AKTIF',
+                'appetiteStatus' => 'NORMAL',
+                'summaryText' => 'Pemeriksaan : Suhu 38.5, bb 6.5 kg, Kondisi mata normal, kondisi telinga kotor sedikit berminyak',
+                'sendWhatsApp' => false,
+                'includeRunningBill' => false,
+            ]);
+        $aiDailyRes->assertCreated()
+            ->assertJsonPath('data.usedAi', true)
+            ->assertJsonPath('data.aiModelUsed', 'gemini-3.8-flash-token')
+            ->assertJsonCount(3, 'data.formattedSections');
+
+        $portalDashAfterAi = $this->withHeader('Authorization', "Bearer {$portalJwt}")
+            ->getJson('/api/v1/public/owner-portal/assya-clinic/dashboard');
+        $portalDashAfterAi->assertOk();
+        $aiReport = collect($portalDashAfterAi->json('data.pets'))
+            ->flatMap(fn ($p) => $p['dailyReports'] ?? [])
+            ->firstWhere('aiModelUsed', 'gemini-3.8-flash-token');
+        $this->assertNotNull($aiReport);
+        $this->assertSame(38.5, (float) $aiReport['temperatureC']);
+        $this->assertSame(6.5, (float) $aiReport['weightKg']);
+        $this->assertCount(3, $aiReport['formattedSections'] ?? []);
     }
 }

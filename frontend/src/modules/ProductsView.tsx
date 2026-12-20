@@ -33,6 +33,7 @@ import { MaskedCostCell } from '../components/MaskedCostCell';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
 import { getProductSubmoduleSegment, setHashRoute, type ParsedRoute } from '../utils/deepLink';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface ProductsViewProps {
   products: ProductItem[];
@@ -371,6 +372,60 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  const refreshActiveProductSlice = async () => {
+    if (!liveConnected) return;
+    if (selectedProductId) {
+      await loadProductOverview(selectedProductId);
+      return;
+    }
+    switch (tab) {
+      case 'restock': {
+        const rsts = await api.get<RestockRow[]>('/restock-orders');
+        setRestocks(rsts);
+        if (restockOverview?.order.id) {
+          const res = await api.get<RestockOverviewData>(`/restock-orders/${restockOverview.order.id}`);
+          setRestockOverview(res);
+        }
+        break;
+      }
+      case 'batches':
+        setBatches(await api.get<BatchRow[]>('/product-batches'));
+        break;
+      case 'ledger':
+        setLedger(await api.get<LedgerRow[]>('/stock-ledger'));
+        break;
+      case 'rx':
+        setPrescriptions(await api.get<RxRow[]>('/prescriptions'));
+        break;
+      case 'opname':
+        setOpnames(await api.get<StockOpnameSessionRow[]>('/stock-opnames'));
+        break;
+      case 'transfers':
+        setTransfers(await api.get<StockTransferOrderRow[]>('/stock-transfers'));
+        break;
+      case 'bundles':
+        setBundles(await api.get<BundleRow[]>('/product-bundles'));
+        break;
+      case 'pricing':
+        setVolumeRules(await api.get<VolumeRuleRow[]>('/volume-pricing'));
+        break;
+      case 'suppliers':
+        setSuppliers(await api.get<SupplierRow[]>('/suppliers'));
+        break;
+      case 'categories':
+        setProdCategories(await api.get<ProductCatRow[]>('/product-categories'));
+        break;
+      default:
+        break;
+    }
+  };
+
+  useRealtimePoll(
+    () => refreshActiveProductSlice(),
+    15000,
+    liveConnected && (Boolean(selectedProductId) || (tab !== 'catalog' && tab !== 'settings')),
+  );
 
   useEffect(() => {
     if (quickAction === 'CREATE_PRODUCT') {

@@ -262,6 +262,41 @@ class OwnerPortalController extends Controller
                 ->orderByDesc('a.start_at')
                 ->first();
 
+            $dailyReportsHistory = DB::table('inpatient_daily_reports as idr')
+                ->leftJoin('staff_profiles as sp', 'sp.id', '=', 'idr.created_by_staff_id')
+                ->where('idr.tenant_id', $tenant->id)
+                ->where('idr.sub_account_id', $pet->id)
+                ->select('idr.*', 'sp.first_name as st_first', 'sp.last_name as st_last')
+                ->orderByDesc('idr.report_date')
+                ->orderByDesc('idr.created_at')
+                ->limit(15)
+                ->get()
+                ->map(function ($r) {
+                    $formatted = InpatientCareController::normalizeDailyFormattedPayload($r);
+                    return [
+                        'id' => $r->id,
+                        'reportDate' => $r->report_date,
+                        'reportPeriod' => $r->report_period,
+                        'moodStatus' => $r->mood_status,
+                        'appetiteStatus' => $r->appetite_status,
+                        'temperatureC' => $r->temperature_c !== null ? (float) $r->temperature_c : null,
+                        'weightKg' => $r->weight_kg !== null ? (float) $r->weight_kg : null,
+                        'summaryText' => $r->summary_text,
+                        'formattedGreeting' => $formatted['formattedGreeting'],
+                        'formattedIntro' => $formatted['formattedIntro'],
+                        'formattedSections' => $formatted['formattedSections'],
+                        'formattedClosing' => $formatted['formattedClosing'],
+                        'formattedText' => $formatted['formattedText'],
+                        'aiModelUsed' => $formatted['aiModelUsed'],
+                        'photoUrl' => $r->photo_url,
+                        'mediaItems' => InpatientCareController::normalizeDailyMediaItems($r),
+                        'sentViaWhatsapp' => (bool) $r->sent_via_whatsapp,
+                        'authorName' => $r->st_first ? trim("{$r->st_first} {$r->st_last}") : 'Tim Medis',
+                        'createdAt' => (string) $r->created_at,
+                    ];
+                })
+                ->values();
+
             $activeInpatient = null;
             if ($inpatientAppt) {
                 $logs = VetClinicalController::fetchInpatientLogs($tenant->id, $inpatientAppt->id)->take(12)->values();
@@ -305,6 +340,7 @@ class OwnerPortalController extends Controller
                 'vaccinations' => $vaccinations,
                 'attachments' => $attachments,
                 'activeInpatient' => $activeInpatient,
+                'dailyReports' => $dailyReportsHistory,
                 'dischargeSummaries' => $dischargeSummaries,
             ];
         });

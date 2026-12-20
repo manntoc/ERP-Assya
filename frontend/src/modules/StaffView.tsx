@@ -4,6 +4,7 @@ import type { LocationItem, ServiceItem, StaffItem } from '../types/erp';
 import { KrelosesToolbar } from '../components/KrelosesToolbar';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface StaffViewProps {
   staffList: StaffItem[];
@@ -168,28 +169,39 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
     setAuditLogs(logs);
   };
 
-  const loadSubmodules = async () => {
+  const loadSubmodules = async (listsOnly = false) => {
     if (!liveConnected) return;
+    const params = new URLSearchParams();
+    if (auditModule) params.set('moduleKey', auditModule);
+    if (auditSearch.trim()) params.set('search', auditSearch.trim());
+    const auditQs = params.toString() ? `?${params.toString()}` : '';
+
     const [lv, lbal, revs, ts, ac, logs] = await Promise.all([
       api.get<LeaveRow[]>('/staff/leaves'),
       api.get<LeaveBalanceRow[]>('/staff/leave-balances'),
       api.get<AnnualReviewRow[]>('/staff/reviews'),
       api.get<TimesheetRow[]>('/timesheets'),
-      api.get<{ policy: { restrict_to_own_bookings: boolean } | null; securityGroups: SecurityGroupRow[] }>('/iam/access-control'),
-      api.get<AuditLogRow[]>('/audit-logs'),
+      listsOnly
+        ? Promise.resolve(null)
+        : api.get<{ policy: { restrict_to_own_bookings: boolean } | null; securityGroups: SecurityGroupRow[] }>('/iam/access-control'),
+      api.get<AuditLogRow[]>(`/audit-logs${auditQs}`),
     ]);
     setLeaves(lv);
     setLeaveBalances(lbal);
     setAnnualReviews(revs);
     setTimesheets(ts);
-    setGroups(ac.securityGroups);
-    setRestrictOwnBookings(Boolean(ac.policy?.restrict_to_own_bookings));
+    if (ac) {
+      setGroups(ac.securityGroups);
+      setRestrictOwnBookings(Boolean(ac.policy?.restrict_to_own_bookings));
+    }
     setAuditLogs(logs);
   };
 
   useEffect(() => {
     void loadSubmodules();
   }, [liveConnected]);
+
+  useRealtimePoll(() => loadSubmodules(true), 20000, liveConnected);
 
   const openCreate = () => {
     setEditing(null);

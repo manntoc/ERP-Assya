@@ -3,6 +3,7 @@ import { Handshake, Newspaper, PackageCheck, Percent, Settings2, ShieldCheck, Ti
 import type { CustomerItem, LocationItem, ServiceItem } from '../types/erp';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface PromotionsViewProps {
   locations: LocationItem[];
@@ -43,7 +44,7 @@ export const PromotionsView: React.FC<PromotionsViewProps> = ({ locations, servi
   const [promoSettings, setPromoSettings] = useState({ expiryReminderEnabled: true, expiryReminderChannel: 'WHATSAPP', expiryReminderUnit: 'DAYS', expiryReminderTiming: 7 });
   const [settingsSaved, setSettingsSaved] = useState(false);
 
-  const loadAll = async () => {
+  const loadAll = async (listsOnly = false) => {
     if (!liveConnected) return;
     const [d, p, pols, prds, cp, pt, ar, ps] = await Promise.all([
       api.get<DiscountRow[]>('/promotions/discounts'),
@@ -53,7 +54,9 @@ export const PromotionsView: React.FC<PromotionsViewProps> = ({ locations, servi
       api.get<CustomerPkgRow[]>('/promotions/customer-packages'),
       api.get<PartnerRow[]>('/promotions/partners'),
       api.get<ArticleRow[]>('/promotions/articles'),
-      api.get<{ expiryReminderEnabled: boolean; expiryReminderChannel: string; expiryReminderUnit: string; expiryReminderTiming: number }>('/promotions/settings'),
+      listsOnly
+        ? Promise.resolve(null)
+        : api.get<{ expiryReminderEnabled: boolean; expiryReminderChannel: string; expiryReminderUnit: string; expiryReminderTiming: number }>('/promotions/settings'),
     ]);
     setDiscounts(d);
     setPackages(p);
@@ -62,12 +65,14 @@ export const PromotionsView: React.FC<PromotionsViewProps> = ({ locations, servi
     setCustPackages(cp);
     setPartners(pt);
     setArticles(ar);
-    setPromoSettings(ps);
+    if (ps) setPromoSettings(ps);
   };
 
   useEffect(() => {
     void loadAll();
   }, [liveConnected]);
+
+  useRealtimePoll(() => loadAll(true), 20000, liveConnected);
 
   return (
     <div className="space-y-5">

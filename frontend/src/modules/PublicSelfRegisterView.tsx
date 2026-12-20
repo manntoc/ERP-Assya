@@ -12,6 +12,7 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
+import { emitRealtimeMutation } from '../utils/realtimeSync';
 
 interface PublicSelfRegisterViewProps {
   slug: string;
@@ -227,6 +228,7 @@ export const PublicSelfRegisterView: React.FC<PublicSelfRegisterViewProps> = ({
       if (!res.ok || !json?.data) {
         throw new Error(json?.error?.message || 'Pendaftaran gagal dikirim.');
       }
+      emitRealtimeMutation('public-self-reg');
       setResult(json.data as SubmitResult);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Terjadi kesalahan saat mengirim pendaftaran.');

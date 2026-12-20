@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowRightLeft, BedDouble, PawPrint, Plus, RefreshCw, ShieldAlert, Sparkles, Wallet, X } from 'lucide-react';
 import type { LocationItem } from '../types/erp';
 import { api } from '../services/api';
+import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface OccupantFinancial {
   runningBill: number;
@@ -108,6 +109,8 @@ export const InpatientWardBoard: React.FC<InpatientWardBoardProps> = ({
   useEffect(() => {
     void loadBoard(locFilter);
   }, [liveConnected, locFilter]);
+
+  useRealtimePoll(() => loadBoard(locFilter), 12000, liveConnected);
 
   const availableCages = (board?.cages ?? []).filter(
     (c) => c.cageStatus === 'AVAILABLE' || (c.cageStatus === 'OCCUPIED' && c.occupantsCount < c.capacity),
