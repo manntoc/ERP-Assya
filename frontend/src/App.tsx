@@ -784,19 +784,19 @@ export function App() {
   return (
     <div className="flex min-h-screen flex-col" style={{ backgroundColor: 'var(--bg-canvas)' }}>
       <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b bg-white px-3 sm:px-4 lg:px-6" style={{ borderColor: 'var(--border-default)' }}>
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3 lg:flex-initial">
           <button type="button" onClick={() => setMobileNavOpen((v) => !v)} className="shrink-0 rounded-xl border p-2 text-slate-600 lg:hidden" style={{ borderColor: 'var(--border-default)' }} aria-label="Menu">
             {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <div className="hidden min-w-0 items-center gap-2.5 lg:flex">
             {clinicBranding.logoUrl ? (
-              <img src={clinicBranding.logoUrl} alt={clinicBranding.clinicName} className="h-8 w-8 shrink-0 rounded-xl border bg-white object-contain p-0.5 sm:h-9 sm:w-9" />
+              <img src={clinicBranding.logoUrl} alt={clinicBranding.clinicName} className="h-9 w-9 shrink-0 rounded-xl border bg-white object-contain p-0.5" />
             ) : (
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-700 font-bold text-white sm:h-9 sm:w-9">A</div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-700 font-bold text-white">A</div>
             )}
-            <div className="min-w-0">
+            <div className="min-w-0 max-w-[190px] xl:max-w-[240px]">
               <div className="truncate text-sm font-bold leading-tight tracking-tight">{clinicBranding.clinicName}</div>
-              <div className="hidden truncate text-[11px] font-medium text-slate-500 sm:block">{clinicBranding.tagline}</div>
+              <div className="truncate text-[11px] font-medium text-slate-500">{clinicBranding.tagline}</div>
             </div>
           </div>
 
@@ -806,41 +806,43 @@ export function App() {
               setActiveLocationId(e.target.value);
               if (liveConnected) void syncFromApi(e.target.value);
             }}
-            className="hidden rounded-xl border bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none sm:block"
+            className="hidden min-w-0 max-w-[180px] truncate rounded-xl border bg-slate-50 px-2.5 py-1.5 text-xs font-semibold outline-none sm:block xl:max-w-[220px]"
             style={{ borderColor: 'var(--border-default)' }}
           >
             {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
           </select>
         </div>
 
-        <button type="button" onClick={() => setPaletteOpen(true)} className="hidden w-80 items-center justify-between rounded-xl border bg-slate-50 px-3 py-1.5 text-xs text-slate-500 transition hover:border-teal-600 md:flex" style={{ borderColor: 'var(--border-default)' }}>
-          <span className="flex items-center gap-2"><Search className="h-3.5 w-3.5" /> Cari atau Quick Create...</span>
-          <kbd className="rounded border bg-white px-1.5 py-0.5 text-[10px] font-semibold">Ctrl+K</kbd>
+        <button type="button" onClick={() => setPaletteOpen(true)} className="hidden w-56 shrink-0 items-center justify-between whitespace-nowrap rounded-xl border bg-slate-50 px-3 py-1.5 text-xs text-slate-500 transition hover:border-teal-600 lg:flex xl:w-80" style={{ borderColor: 'var(--border-default)' }}>
+          <span className="flex items-center gap-2 truncate"><Search className="h-3.5 w-3.5 shrink-0" /> Cari atau Quick Create...</span>
+          <kbd className="ml-2 shrink-0 rounded border bg-white px-1.5 py-0.5 text-[10px] font-semibold">Ctrl+K</kbd>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="rounded-xl border p-2 text-slate-600 hover:bg-slate-50 md:hidden"
+            className="rounded-xl border p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
             style={{ borderColor: 'var(--border-default)' }}
             aria-label="Cari Cepat"
             title="Cari atau Quick Create (Ctrl+K)"
           >
             <Search className="h-4 w-4" />
           </button>
-          <span className="hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
-            <Sparkles className="h-3 w-3" /> {liveConnected ? 'API Live • Real-Time' : 'Mode Pratinjau'}
+          <span className="hidden items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
+            <Sparkles className="h-3 w-3 shrink-0" />
+            <span className="xl:hidden">{liveConnected ? 'Live' : 'Pratinjau'}</span>
+            <span className="hidden xl:inline">{liveConnected ? 'API Live • Real-Time' : 'Mode Pratinjau'}</span>
           </span>
           <div className="relative">
             <button
               type="button"
               onClick={() => { setQuickMenuOpen((v) => !v); setNotifOpen(false); }}
-              className="inline-flex items-center gap-1 rounded-xl border bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
               style={{ borderColor: 'var(--border-default)' }}
               title="Menu Cepat (Klien, Scan Card OCR, Gabungkan Klien, Booking, POS)"
             >
-              <Zap className="h-3.5 w-3.5 text-amber-600" /> <span className="hidden sm:inline">Menu Cepat</span>
+              <Zap className="h-3.5 w-3.5 shrink-0 text-amber-600" /> <span className="hidden sm:inline">Menu Cepat</span>
             </button>
             {quickMenuOpen && (
               <div className="fixed inset-x-3 top-[4.25rem] z-50 rounded-2xl border bg-white py-1.5 text-xs shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-60" style={{ borderColor: 'var(--border-default)' }}>
@@ -979,24 +981,37 @@ export function App() {
           />
         )}
         <aside className={`${mobileNavOpen ? 'fixed inset-y-0 left-0 top-16 z-40 block w-64 overflow-y-auto shadow-xl' : 'hidden'} w-60 shrink-0 border-r bg-white p-4 lg:static lg:block lg:shadow-none`} style={{ borderColor: 'var(--border-default)' }}>
-          <div className="mb-4 space-y-2 border-b pb-3 sm:hidden" style={{ borderColor: 'var(--border-default)' }}>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Cabang Klinik</span>
-              <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
-                {liveConnected ? 'Live' : 'Pratinjau'}
-              </span>
+          <div className="mb-4 space-y-3 border-b pb-3 lg:hidden" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="flex items-center gap-2.5">
+              {clinicBranding.logoUrl ? (
+                <img src={clinicBranding.logoUrl} alt={clinicBranding.clinicName} className="h-9 w-9 shrink-0 rounded-xl border bg-white object-contain p-0.5" />
+              ) : (
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-700 font-bold text-white">A</div>
+              )}
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold leading-tight tracking-tight text-slate-900">{clinicBranding.clinicName}</div>
+                <div className="truncate text-[11px] font-medium text-slate-500">{clinicBranding.tagline}</div>
+              </div>
             </div>
-            <select
-              value={activeLocationId}
-              onChange={(e) => {
-                setActiveLocationId(e.target.value);
-                if (liveConnected) void syncFromApi(e.target.value);
-              }}
-              className="w-full rounded-xl border bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none"
-              style={{ borderColor: 'var(--border-default)' }}
-            >
-              {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
-            </select>
+            <div className="space-y-2 sm:hidden">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Cabang Klinik</span>
+                <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
+                  {liveConnected ? 'Live' : 'Pratinjau'}
+                </span>
+              </div>
+              <select
+                value={activeLocationId}
+                onChange={(e) => {
+                  setActiveLocationId(e.target.value);
+                  if (liveConnected) void syncFromApi(e.target.value);
+                }}
+                className="w-full rounded-xl border bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none"
+                style={{ borderColor: 'var(--border-default)' }}
+              >
+                {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
+              </select>
+            </div>
           </div>
           <nav className="space-y-5">
             {NAV_GROUPS.map((grp) => (

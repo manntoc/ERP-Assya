@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, Download, Globe, HeartPulse, Play, Plus, RefreshCw, Sparkles, Trash2, UploadCloud } from 'lucide-react';
+import { Cloud, Download, Globe, HeartPulse, Plus, RefreshCw, Sparkles, Trash2, UploadCloud } from 'lucide-react';
 import type { CustomerItem, LocationItem } from '../types/erp';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
@@ -19,30 +19,13 @@ interface SatusehatLogRow { id: string; resource_type: string; local_entity_id: 
 interface SatusehatConfigState { environment: 'SIMULATION' | 'STAGING' | 'PRODUCTION'; organizationId: string; authBaseUrl: string; fhirBaseUrl: string; isActive: boolean; hasCredentials: boolean; }
 interface MediaStorageConfigState { driver: 'PUBLIC_LOCAL' | 'S3_COMPATIBLE'; endpointUrl: string; region: string; bucketName: string; publicBaseUrl: string; pathPrefix: string; isActive: boolean; hasCredentials: boolean; }
 interface AiFormatterConfigState { provider: 'GERAIKITA' | 'OPENAI_COMPATIBLE'; baseUrl: string; modelId: string; greetingText: string; closingText: string; isActive: boolean; hasApiKey: boolean; }
-interface AiFormatterTestResult {
-  usedAi: boolean;
-  modelUsed: string | null;
-  billingMode: string | null;
-  formattedText: string;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-  latencyMs: number;
-  estimatedGp: number | null;
-}
 
-const GERAIKITA_PRESET_MODELS: Array<{ id: string; label: string }> = [
-  { id: 'gemini-3.8-flash-token', label: 'Gemini 3.8 Flash — Per Token (Min 10 GP • Rekomendasi)' },
-  { id: 'deepseek-v4-flash-token', label: 'DeepSeek V4 Flash — Per Token (Min 10 GP)' },
-  { id: 'gpt-6-sol-token', label: 'GPT-6 Sol — Per Token (Min 10 GP)' },
-  { id: 'gpt-6-luna-token', label: 'GPT-6 Luna — Per Token (Min 13 GP)' },
-  { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash — Per Request Flat (20 GP)' },
-  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — Per Request Flat (27 GP)' },
-  { id: 'claude-sonnet-5', label: 'Claude Sonnet 5 — Per Request Flat (50 GP)' },
-  { id: 'claude-sonnet-5-token', label: 'Claude Sonnet 5 — Per Token (Min 25 GP)' },
+const GERAIKITA_PRODUCTION_MODELS: Array<{ id: string; label: string }> = [
+  { id: 'gemini-3.8-flash-token', label: 'Gemini 3.8 Flash (Per Token — Rekomendasi)' },
+  { id: 'deepseek-v4-flash-token', label: 'DeepSeek V4 Flash (Per Token)' },
+  { id: 'gpt-6-sol-token', label: 'GPT-6 Sol (Per Token)' },
+  { id: 'claude-sonnet-5-token', label: 'Claude Sonnet 5 (Per Token)' },
 ];
-
-const SAMPLE_RAW_NOTE = 'Pemeriksaan : Suhu 38.5, bb 6.5 kg, Kondisi mata normal, kondisi telinga kotor sedikit berminyak, kondisi hidung lembab normal tidak ada ingus, kondisi mulut ada karang gigi dan radang gusi, tidak radang tenggorokan, kondidi paw dan kaki normal tidak ada luka, kantung kemih kecil normal. Bulu sedikit rontok, Ada spot jamur di badannya, kemerahan di sekitar telinga membaik, swab anus tidak ada pup menempel, kaki tidak ada yang bengkak';
 
 export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, customers, liveConnected, onRefresh }) => {
   const [stores, setStores] = useState<SweetpewRow[]>([]);
@@ -97,10 +80,6 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
   const [aiApiKey, setAiApiKey] = useState('');
   const [aiNotice, setAiNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [aiModels, setAiModels] = useState<Array<{ id: string; billingMode: string }>>([]);
-  const [aiTestModel, setAiTestModel] = useState('gemini-3.8-flash-token');
-  const [aiTestNote, setAiTestNote] = useState(SAMPLE_RAW_NOTE);
-  const [aiTestLoading, setAiTestLoading] = useState(false);
-  const [aiTestResult, setAiTestResult] = useState<AiFormatterTestResult | null>(null);
 
   const allSubAccounts = customers.flatMap((c) => c.subAccounts.map((sa) => ({ id: sa.id, label: `${sa.name} (${c.fullName})`, ihs: sa.satusehatIhsId })));
 
@@ -121,7 +100,6 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
     if (mCfg) setStorageCfg(mCfg);
     if (aCfg) {
       setAiCfg(aCfg);
-      setAiTestModel(aCfg.modelId || 'gemini-3.8-flash-token');
     }
   };
 
@@ -364,16 +342,16 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
         </div>
       </div>
 
-      {/* AI REPORT FORMATTER (GERAIKITA AI) + A/B TESTER */}
+      {/* AI REPORT FORMATTER (PRODUCTION SETTINGS) */}
       <div className="rounded-2xl border bg-white p-5 space-y-4" style={{ borderColor: 'var(--border-default)' }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-bold text-sm">
-            <Sparkles className="h-4 w-4 text-teal-700" /> AI Formatter Laporan Pawrents (Geraikita AI)
+            <Sparkles className="h-4 w-4 text-teal-700" /> AI Formatter Laporan Pawrents
           </div>
-          <StatusPill status={aiCfg.isActive && aiCfg.hasApiKey ? 'ACTIVE' : 'PENDING'} customLabel={aiCfg.isActive && aiCfg.hasApiKey ? `AKTIF (${aiCfg.modelId})` : 'BELUM AKTIF'} />
+          <StatusPill status={aiCfg.isActive && aiCfg.hasApiKey ? 'ACTIVE' : 'PENDING'} customLabel={aiCfg.isActive && aiCfg.hasApiKey ? `AKTIF (${aiCfg.modelId})` : 'NONAKTIF'} />
         </div>
         <p className="text-xs text-slate-500">
-          Otomatis merapikan catatan singkat paramedis di menu Observasi Rawat Inap menjadi laporan terstruktur (Data Pemeriksaan, Pemeriksaan Fisik, Kondisi Kulit &amp; Bulu, Kondisi Umum) untuk Portal Pemilik dan WhatsApp.
+          Otomatis merapikan catatan singkat paramedis di menu Observasi Rawat Inap menjadi format laporan klinik terstruktur untuk Portal Pemilik dan WhatsApp.
         </p>
         {aiNotice && (
           <div className={`rounded-xl px-3 py-2 text-xs font-semibold ${aiNotice.kind === 'ok' ? 'bg-teal-50 text-teal-800' : 'bg-rose-50 text-rose-700'}`}>
@@ -381,177 +359,119 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!liveConnected) return;
-              setAiNotice(null);
-              try {
-                const saved = await api.put<AiFormatterConfigState>('/integrations/ai-formatter/config', {
-                  provider: aiCfg.provider,
-                  baseUrl: aiCfg.baseUrl,
-                  modelId: aiCfg.modelId,
-                  apiKey: aiApiKey.trim() || null,
-                  greetingText: aiCfg.greetingText,
-                  closingText: aiCfg.closingText,
-                  isActive: aiCfg.isActive,
-                });
-                setAiCfg(saved);
-                setAiTestModel(saved.modelId);
-                setAiApiKey('');
-                setAiNotice({ kind: 'ok', text: 'Konfigurasi Geraikita AI tersimpan & terenkripsi.' });
-              } catch (err) {
-                setAiNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan konfigurasi AI.' });
-              }
-            }}
-            className="space-y-2.5 text-xs lg:col-span-6"
-          >
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="font-semibold text-slate-600">Provider Gateway</span>
-                <select value={aiCfg.provider} onChange={(e) => setAiCfg({ ...aiCfg, provider: e.target.value as AiFormatterConfigState['provider'] })} className="w-full rounded-xl border px-3 py-2">
-                  <option value="GERAIKITA">Geraikita AI (ai.geraikita.com)</option>
-                  <option value="OPENAI_COMPATIBLE">OpenAI-Compatible Gateway</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="font-semibold text-slate-600">Base URL API</span>
-                <input required type="url" value={aiCfg.baseUrl} onChange={(e) => setAiCfg({ ...aiCfg, baseUrl: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
-              </label>
-              <label className="space-y-1 sm:col-span-2">
-                <span className="font-semibold text-slate-600">API Key (`gk-...`) {aiCfg.hasApiKey ? '— sudah tersimpan (isi hanya jika ingin ganti)' : ''}</span>
-                <input type="password" placeholder={aiCfg.hasApiKey ? '•••••••••••••••••••• (tersimpan)' : 'Tempel API Key gk-... dari dashboard Geraikita'} value={aiApiKey} onChange={(e) => setAiApiKey(e.target.value)} className="w-full rounded-xl border px-3 py-2" />
-              </label>
-              <label className="space-y-1 sm:col-span-2">
-                <span className="font-semibold text-slate-600">Preset Model (Per Token vs Per Request)</span>
-                <select
-                  value={GERAIKITA_PRESET_MODELS.some((m) => m.id === aiCfg.modelId) ? aiCfg.modelId : '__CUSTOM__'}
-                  onChange={(e) => {
-                    if (e.target.value !== '__CUSTOM__') setAiCfg({ ...aiCfg, modelId: e.target.value });
-                  }}
-                  className="w-full rounded-xl border px-3 py-2"
-                >
-                  {GERAIKITA_PRESET_MODELS.map((m) => (
-                    <option key={m.id} value={m.id}>{m.label}</option>
-                  ))}
-                  <option value="__CUSTOM__">Model Kustom / Dari Allowlist Key...</option>
-                </select>
-              </label>
-              <label className="space-y-1 sm:col-span-2">
-                <span className="font-semibold text-slate-600">Model ID Aktif (ketik manual atau pilih hasil cek key)</span>
-                <div className="flex gap-1.5">
-                  <input required placeholder="mis. gemini-3.8-flash-token" value={aiCfg.modelId} onChange={(e) => setAiCfg({ ...aiCfg, modelId: e.target.value })} className="flex-1 rounded-xl border px-3 py-2 font-mono" />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!liveConnected) return;
-                      setAiNotice(null);
-                      try {
-                        const list = await api.get<Array<{ id: string; billingMode: string }>>('/integrations/ai-formatter/models');
-                        setAiModels(list);
-                        setAiNotice({ kind: 'ok', text: `Ditemukan ${list.length} model aktif pada API Key Anda.` });
-                      } catch (err) {
-                        setAiNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal cek allowlist model.' });
-                      }
-                    }}
-                    className="rounded-xl border px-3 py-2 font-semibold text-teal-800 hover:bg-teal-50 shrink-0"
-                  >
-                    Cek Model Key
-                  </button>
-                </div>
-              </label>
-              {aiModels.length > 0 && (
-                <div className="sm:col-span-2 flex flex-wrap gap-1.5 rounded-xl bg-slate-50 p-2">
-                  {aiModels.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        setAiCfg({ ...aiCfg, modelId: m.id });
-                        setAiTestModel(m.id);
-                      }}
-                      className={`rounded-lg border px-2 py-1 text-[10px] font-mono font-semibold ${aiCfg.modelId === m.id ? 'border-teal-700 bg-teal-700 text-white' : 'bg-white text-slate-700 hover:bg-slate-100'}`}
-                    >
-                      {m.id} ({m.billingMode === 'PER_TOKEN' ? 'Token' : 'Req'})
-                    </button>
-                  ))}
-                </div>
-              )}
-              <label className="space-y-1">
-                <span className="font-semibold text-slate-600">Salam Pembuka</span>
-                <input value={aiCfg.greetingText} onChange={(e) => setAiCfg({ ...aiCfg, greetingText: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
-              </label>
-              <label className="space-y-1">
-                <span className="font-semibold text-slate-600">Salam Penutup</span>
-                <input value={aiCfg.closingText} onChange={(e) => setAiCfg({ ...aiCfg, closingText: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
-              </label>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <label className="flex items-center gap-2 font-semibold text-slate-700">
-                <input type="checkbox" checked={aiCfg.isActive} onChange={(e) => setAiCfg({ ...aiCfg, isActive: e.target.checked })} />
-                Aktifkan Auto-Format AI saat Simpan Laporan Harian
-              </label>
-              <button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800">Simpan Konfigurasi AI</button>
-            </div>
-          </form>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!liveConnected) return;
+            setAiNotice(null);
+            try {
+              const saved = await api.put<AiFormatterConfigState>('/integrations/ai-formatter/config', {
+                provider: aiCfg.provider,
+                baseUrl: aiCfg.baseUrl,
+                modelId: aiCfg.modelId,
+                apiKey: aiApiKey.trim() || null,
+                greetingText: aiCfg.greetingText,
+                closingText: aiCfg.closingText,
+                isActive: aiCfg.isActive,
+              });
+              setAiCfg(saved);
+              setAiApiKey('');
+              setAiNotice({ kind: 'ok', text: 'Konfigurasi AI Formatter berhasil disimpan.' });
+            } catch (err) {
+              setAiNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan konfigurasi AI.' });
+            }
+          }}
+          className="space-y-3 text-xs"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-600">Provider Gateway</span>
+              <select value={aiCfg.provider} onChange={(e) => setAiCfg({ ...aiCfg, provider: e.target.value as AiFormatterConfigState['provider'] })} className="w-full rounded-xl border px-3 py-2">
+                <option value="GERAIKITA">Geraikita AI (ai.geraikita.com)</option>
+                <option value="OPENAI_COMPATIBLE">OpenAI-Compatible Gateway</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-600">Base URL API</span>
+              <input required type="url" value={aiCfg.baseUrl} onChange={(e) => setAiCfg({ ...aiCfg, baseUrl: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
+            </label>
+            <label className="space-y-1 sm:col-span-2">
+              <span className="font-semibold text-slate-600">API Key (`gk-...`) {aiCfg.hasApiKey ? '— tersimpan (isi hanya jika ingin ubah)' : ''}</span>
+              <input type="password" placeholder={aiCfg.hasApiKey ? '•••••••••••••••••••• (tersimpan)' : 'Tempel API Key gk-... dari dashboard provider'} value={aiApiKey} onChange={(e) => setAiApiKey(e.target.value)} className="w-full rounded-xl border px-3 py-2" />
+            </label>
 
-          {/* A/B TEST PANEL */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 text-xs lg:col-span-6">
-            <div className="font-bold text-slate-800 flex items-center justify-between gap-2">
-              <span>Uji Coba A/B Format (Per Token vs Per Request)</span>
-              <span className="font-normal text-[11px] text-slate-500">1 GP = Rp1</span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                value={aiTestModel}
-                onChange={(e) => setAiTestModel(e.target.value)}
-                placeholder="Model uji (mis. gemini-3.8-flash-token atau deepseek-v4-flash)"
-                className="flex-1 min-w-[180px] rounded-xl border bg-white px-3 py-1.5 font-mono"
-              />
-              <button
-                type="button"
-                disabled={aiTestLoading || !liveConnected}
-                onClick={async () => {
-                  setAiNotice(null);
-                  setAiTestLoading(true);
-                  try {
-                    const res = await api.post<AiFormatterTestResult>('/integrations/ai-formatter/test', {
-                      modelId: aiTestModel.trim() || aiCfg.modelId,
-                      petName: 'Ming',
-                      species: 'kucing',
-                      serviceName: 'pemeriksaan grooming dan kontrol',
-                      rawNote: aiTestNote,
-                    });
-                    setAiTestResult(res);
-                  } catch (err) {
-                    setAiNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Uji coba format AI gagal.' });
-                  } finally {
-                    setAiTestLoading(false);
-                  }
+            <label className="space-y-1 sm:col-span-2">
+              <span className="font-semibold text-slate-600">Preset Model</span>
+              <select
+                value={GERAIKITA_PRODUCTION_MODELS.some((m) => m.id === aiCfg.modelId) ? aiCfg.modelId : '__CUSTOM__'}
+                onChange={(e) => {
+                  if (e.target.value !== '__CUSTOM__') setAiCfg({ ...aiCfg, modelId: e.target.value });
                 }}
-                className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                className="w-full rounded-xl border px-3 py-2"
               >
-                <Play className="h-3.5 w-3.5" /> {aiTestLoading ? 'Memproses...' : 'Uji Format Sekarang'}
-              </button>
-            </div>
-            <textarea rows={4} value={aiTestNote} onChange={(e) => setAiTestNote(e.target.value)} className="w-full rounded-xl border bg-white p-2.5 text-[11px]" />
-            {aiTestResult && (
-              <div className="space-y-2 rounded-xl border bg-white p-3">
-                <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
-                  <span className="rounded bg-teal-50 px-2 py-0.5 text-teal-800">Model: {aiTestResult.modelUsed}</span>
-                  <span className="rounded bg-sky-50 px-2 py-0.5 text-sky-800">Skema: {aiTestResult.billingMode}</span>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-slate-700">In: {aiTestResult.promptTokens} • Out: {aiTestResult.completionTokens} • Total: {aiTestResult.totalTokens} tok</span>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-slate-700">{(aiTestResult.latencyMs / 1000).toFixed(2)} dtk</span>
-                  {aiTestResult.estimatedGp !== null && (
-                    <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900">Estimasi: {aiTestResult.estimatedGp} GP (Rp{aiTestResult.estimatedGp})</span>
-                  )}
-                </div>
-                <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-slate-800">{aiTestResult.formattedText}</pre>
+                {GERAIKITA_PRODUCTION_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+                <option value="__CUSTOM__">Model Kustom / Lainnya...</option>
+              </select>
+            </label>
+            <label className="space-y-1 sm:col-span-2">
+              <span className="font-semibold text-slate-600">Model ID Aktif</span>
+              <div className="flex gap-1.5">
+                <input required placeholder="gemini-3.8-flash-token" value={aiCfg.modelId} onChange={(e) => setAiCfg({ ...aiCfg, modelId: e.target.value })} className="flex-1 rounded-xl border px-3 py-2 font-mono" />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!liveConnected) return;
+                    setAiNotice(null);
+                    try {
+                      const list = await api.get<Array<{ id: string; billingMode: string }>>('/integrations/ai-formatter/models');
+                      setAiModels(list);
+                      setAiNotice({ kind: 'ok', text: `Ditemukan ${list.length} model aktif pada API Key.` });
+                    } catch (err) {
+                      setAiNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal memuat daftar model.' });
+                    }
+                  }}
+                  className="rounded-xl border px-3 py-2 font-semibold text-teal-800 hover:bg-teal-50 shrink-0"
+                >
+                  Muat Model Key
+                </button>
+              </div>
+            </label>
+
+            {aiModels.length > 0 && (
+              <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-1.5 rounded-xl bg-slate-50 p-2">
+                {aiModels.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setAiCfg({ ...aiCfg, modelId: m.id })}
+                    className={`rounded-lg border px-2 py-1 text-[10px] font-mono font-semibold ${aiCfg.modelId === m.id ? 'border-teal-700 bg-teal-700 text-white' : 'bg-white text-slate-700 hover:bg-slate-100'}`}
+                  >
+                    {m.id}
+                  </button>
+                ))}
               </div>
             )}
+
+            <label className="space-y-1 sm:col-span-2">
+              <span className="font-semibold text-slate-600">Salam Pembuka Laporan</span>
+              <input value={aiCfg.greetingText} onChange={(e) => setAiCfg({ ...aiCfg, greetingText: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
+            </label>
+            <label className="space-y-1 sm:col-span-2">
+              <span className="font-semibold text-slate-600">Salam Penutup Laporan</span>
+              <input value={aiCfg.closingText} onChange={(e) => setAiCfg({ ...aiCfg, closingText: e.target.value })} className="w-full rounded-xl border px-3 py-2" />
+            </label>
           </div>
-        </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+            <label className="flex items-center gap-2 font-semibold text-slate-700">
+              <input type="checkbox" checked={aiCfg.isActive} onChange={(e) => setAiCfg({ ...aiCfg, isActive: e.target.checked })} />
+              Aktifkan Auto-Format AI saat Simpan Laporan Harian ({aiCfg.hasApiKey ? 'Key tersimpan' : 'Belum ada key'})
+            </label>
+            <button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800">Simpan Konfigurasi AI</button>
+          </div>
+        </form>
       </div>
 
       {/* OPSIONAL SATUSEHAT (DISEMBUNYIKAN DEFAULT UNTUK KLINIK HEWAN) */}

@@ -7,6 +7,8 @@ import {
   Calendar as CalendarIcon,
   Calculator,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -421,6 +423,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [dailyMediaFiles, setDailyMediaFiles] = useState<File[]>([]);
   const [dailySubmitting, setDailySubmitting] = useState(false);
   const [dailyReportFeedback, setDailyReportFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
+  const [dailyHistoryOpen, setDailyHistoryOpen] = useState(false);
+  const [expandedDailyReportIds, setExpandedDailyReportIds] = useState<Record<string, boolean>>({});
   const [obsError, setObsError] = useState<string | null>(null);
   const [dischargeModalTarget, setDischargeModalTarget] = useState<{
     bookingId: string;
@@ -2197,7 +2201,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             }
                             setDailySubmitting(true);
                             try {
-                              let savedResp: { usedAi?: boolean; aiModelUsed?: string | null } = {};
+                              let savedResp: { id?: string; usedAi?: boolean; aiModelUsed?: string | null } = {};
                               if (dailyMediaFiles.length > 0) {
                                 const fd = new FormData();
                                 fd.append('reportPeriod', dailyForm.reportPeriod);
@@ -2209,9 +2213,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 fd.append('sendWhatsApp', dailyForm.sendWhatsApp ? '1' : '0');
                                 fd.append('includeRunningBill', dailyForm.includeRunningBill ? '1' : '0');
                                 dailyMediaFiles.forEach((f) => fd.append('photos[]', f));
-                                savedResp = await api.upload<{ usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${overviewData.booking.id}/daily-reports`, fd);
+                                savedResp = await api.upload<{ id?: string; usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${overviewData.booking.id}/daily-reports`, fd);
                               } else {
-                                savedResp = await api.post<{ usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${overviewData.booking.id}/daily-reports`, {
+                                savedResp = await api.post<{ id?: string; usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${overviewData.booking.id}/daily-reports`, {
                                   reportPeriod: dailyForm.reportPeriod,
                                   moodStatus: dailyForm.moodStatus,
                                   appetiteStatus: dailyForm.appetiteStatus,
@@ -2224,6 +2228,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               }
                               setDailyForm({ ...dailyForm, summaryText: '', temperatureC: '', weightKg: '' });
                               setDailyMediaFiles([]);
+                              setDailyHistoryOpen(true);
+                              if (savedResp.id) {
+                                setExpandedDailyReportIds((prev) => ({ ...prev, [savedResp.id!]: true }));
+                              }
                               setDailyReportFeedback({
                                 kind: 'success',
                                 text: savedResp.usedAi
@@ -2281,28 +2289,88 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             <Send className="h-3.5 w-3.5" /> {dailySubmitting ? 'Menyimpan...' : 'Simpan & Kirim Update ke Pemilik (Portal + WA)'}
                           </button>
                         </form>
-                        <div className="space-y-2 max-h-56 overflow-y-auto">
-                          {(overviewData.dailyReports ?? []).map((dr) => (
-                            <div key={dr.id} className="rounded-lg border bg-white p-2.5 space-y-1">
-                              <div className="flex flex-wrap items-center justify-between gap-1">
-                                <span className="font-bold text-emerald-900">{dr.reportDate} ({dr.reportPeriod})</span>
-                                {dr.sentViaWhatsapp && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">Terkirim WA</span>}
-                              </div>
-                              <div className="text-[11px] text-slate-500">Mood: {dr.moodStatus} • Makan: {dr.appetiteStatus}</div>
-                              <DailyReportFormattedBody
-                                rawSummaryText={dr.summaryText}
-                                formattedGreeting={dr.formattedGreeting}
-                                formattedIntro={dr.formattedIntro}
-                                formattedSections={dr.formattedSections}
-                                formattedClosing={dr.formattedClosing}
-                                formattedText={dr.formattedText}
-                                aiModelUsed={dr.aiModelUsed}
-                                staffMode
-                              />
-                              <DailyReportMediaGallery mediaItems={dr.mediaItems} fallbackPhotoUrl={dr.photoUrl} compact />
+                        {(overviewData.dailyReports?.length ?? 0) > 0 && (() => {
+                          const reportsList = overviewData.dailyReports ?? [];
+                          const latestDr = reportsList[0];
+                          return (
+                            <div className="rounded-xl border border-emerald-200 bg-white overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() => setDailyHistoryOpen((o) => !o)}
+                                className="flex w-full items-center justify-between gap-2 bg-emerald-50/70 px-3 py-2.5 text-left hover:bg-emerald-100/50 transition"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-950">
+                                    <History className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                                    <span>Histori Pembuatan Laporan ({reportsList.length})</span>
+                                  </div>
+                                  {!dailyHistoryOpen && latestDr && (
+                                    <div className="mt-0.5 truncate text-[11px] text-emerald-900/75">
+                                      Terbaru: {latestDr.reportDate} ({latestDr.reportPeriod}) • {latestDr.summaryText}
+                                    </div>
+                                  )}
+                                </div>
+                                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-800 shrink-0">
+                                  {dailyHistoryOpen ? 'Tutup' : 'Buka'}
+                                  {dailyHistoryOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                                </span>
+                              </button>
+
+                              {dailyHistoryOpen && (
+                                <div className="divide-y max-h-96 overflow-y-auto border-t border-emerald-100">
+                                  {reportsList.map((dr) => {
+                                    const itemOpen = Boolean(expandedDailyReportIds[dr.id]);
+                                    const mediaCount = dr.mediaItems?.length || (dr.photoUrl ? 1 : 0);
+                                    const hasAi = Boolean(dr.formattedSections && dr.formattedSections.length > 0);
+                                    return (
+                                      <div key={dr.id} className="bg-white">
+                                        <button
+                                          type="button"
+                                          onClick={() => setExpandedDailyReportIds((prev) => ({ ...prev, [dr.id]: !itemOpen }))}
+                                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-slate-50 transition"
+                                        >
+                                          <div className="min-w-0 flex-1 space-y-0.5">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <span className="font-bold text-xs text-emerald-900">{dr.reportDate} ({dr.reportPeriod})</span>
+                                              {hasAi && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">AI</span>}
+                                              {dr.sentViaWhatsapp && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">WA</span>}
+                                              {mediaCount > 0 && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">{mediaCount} file</span>}
+                                            </div>
+                                            <div className="truncate text-[11px] text-slate-500">
+                                              Mood: {dr.moodStatus} • Makan: {dr.appetiteStatus} — {dr.summaryText}
+                                            </div>
+                                          </div>
+                                          {itemOpen ? <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" /> : <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />}
+                                        </button>
+
+                                        {itemOpen && (
+                                          <div className="border-t border-slate-100 bg-slate-50/40 px-3 py-2.5 space-y-1.5">
+                                            <div className="text-[11px] text-slate-500">
+                                              Mood: <strong>{dr.moodStatus}</strong> • Makan: <strong>{dr.appetiteStatus}</strong>
+                                              {dr.temperatureC !== null ? ` • Suhu: ${dr.temperatureC}°C` : ''}
+                                              {dr.weightKg !== null ? ` • Berat: ${dr.weightKg} kg` : ''}
+                                            </div>
+                                            <DailyReportFormattedBody
+                                              rawSummaryText={dr.summaryText}
+                                              formattedGreeting={dr.formattedGreeting}
+                                              formattedIntro={dr.formattedIntro}
+                                              formattedSections={dr.formattedSections}
+                                              formattedClosing={dr.formattedClosing}
+                                              formattedText={dr.formattedText}
+                                              aiModelUsed={dr.aiModelUsed}
+                                              staffMode
+                                            />
+                                            <DailyReportMediaGallery mediaItems={dr.mediaItems} fallbackPhotoUrl={dr.photoUrl} compact />
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
-                          ))}
-                        </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
