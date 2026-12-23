@@ -116,31 +116,31 @@ export const InpatientCalculatorsPanel: React.FC<InpatientCalculatorsPanelProps>
       </div>
 
       {mode === 'FLUID' && (
-        <div className="space-y-2.5">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            <label className="col-span-2 sm:col-span-1">
-              Jenis Cairan
-              <input value={fluidName} onChange={(e) => setFluidName(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1" />
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-6">
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700 sm:col-span-3">
+              <span>Jenis Cairan</span>
+              <input value={fluidName} onChange={(e) => setFluidName(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600" />
             </label>
-            <label>
-              Maintenance (ml/kg/hr)
-              <input type="number" min={20} max={120} value={maintMlKg} onChange={(e) => setMaintMlKg(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 tabular-nums" />
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700 sm:col-span-3">
+              <span>Maintenance (ml/kg/hr)</span>
+              <input type="number" min={20} max={120} value={maintMlKg} onChange={(e) => setMaintMlKg(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600 tabular-nums" />
             </label>
-            <label>
-              Dehidrasi (%)
-              <input type="number" min={0} max={15} step="0.5" value={dehydrationPct} onChange={(e) => setDehydrationPct(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 tabular-nums" />
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700 sm:col-span-2">
+              <span>Dehidrasi (%)</span>
+              <input type="number" min={0} max={15} step="0.5" value={dehydrationPct} onChange={(e) => setDehydrationPct(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600 tabular-nums" />
             </label>
-            <label>
-              Ongoing Loss (ml/24j)
-              <input type="number" min={0} value={ongoingLossMl} onChange={(e) => setOngoingLossMl(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 tabular-nums" />
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700 sm:col-span-2">
+              <span>Ongoing Loss (ml/24j)</span>
+              <input type="number" min={0} value={ongoingLossMl} onChange={(e) => setOngoingLossMl(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600 tabular-nums" />
             </label>
-            <label>
-              Koreksi (Jam)
-              <input type="number" min={1} max={48} value={correctionHours} onChange={(e) => setCorrectionHours(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 tabular-nums" />
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700 sm:col-span-2">
+              <span>Koreksi (Jam)</span>
+              <input type="number" min={1} max={48} value={correctionHours} onChange={(e) => setCorrectionHours(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600 tabular-nums" />
             </label>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-white px-3 py-2">
-            <div className="flex flex-wrap gap-4 tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-teal-200 bg-white px-3 py-2.5">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
               <span>Total 24j: <strong className="text-teal-800">{total24hMl} ml</strong></span>
               <span>Infusion Pump: <strong className="text-teal-800">{hourlyMl} ml/jam</strong></span>
               <span>Macro 20 gtt: <strong className="text-slate-800">{macro20Drip} tetes/mnt</strong></span>
@@ -157,7 +157,7 @@ export const InpatientCalculatorsPanel: React.FC<InpatientCalculatorsPanelProps>
                     intervalHours: 24,
                   })
                 }
-                className="rounded-lg bg-teal-700 px-3 py-1 font-semibold text-white hover:bg-teal-800"
+                className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800"
               >
                 Terapkan ke Form Observasi / Standing Order
               </button>
@@ -167,15 +167,15 @@ export const InpatientCalculatorsPanel: React.FC<InpatientCalculatorsPanelProps>
       )}
 
       {mode === 'CALORIE' && (
-        <div className="space-y-2.5">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <label>
-              Menu Pakan
-              <input value={foodName} onChange={(e) => setFoodName(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1" />
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700">
+              <span>Menu Pakan</span>
+              <input value={foodName} onChange={(e) => setFoodName(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600" />
             </label>
-            <label>
-              Faktor Kondisi (DER)
-              <select value={derFactor} onChange={(e) => setDerFactor(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1">
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700">
+              <span>Faktor Kondisi (DER)</span>
+              <select value={derFactor} onChange={(e) => setDerFactor(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600">
                 <option value="1.0">1.0x (Kritis / Bedrest Inap)</option>
                 <option value="1.2">1.2x (Kucing Dewasa / Post-Op)</option>
                 <option value="1.4">1.4x (Anjing Rawat Inap / Pemulihan)</option>
@@ -183,17 +183,17 @@ export const InpatientCalculatorsPanel: React.FC<InpatientCalculatorsPanelProps>
                 <option value="2.0">2.0x (Anakan / Growth / Laktasi)</option>
               </select>
             </label>
-            <label>
-              Energi Pakan (kcal/100g)
-              <input type="number" min={10} value={kcalPer100g} onChange={(e) => setKcalPer100g(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 tabular-nums" />
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700">
+              <span>Energi Pakan (kcal/100g)</span>
+              <input type="number" min={10} value={kcalPer100g} onChange={(e) => setKcalPer100g(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600 tabular-nums" />
             </label>
-            <label>
-              Frekuensi / Hari
-              <input type="number" min={1} max={12} value={feedingsPerDay} onChange={(e) => setFeedingsPerDay(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 tabular-nums" />
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700">
+              <span>Frekuensi / Hari</span>
+              <input type="number" min={1} max={12} value={feedingsPerDay} onChange={(e) => setFeedingsPerDay(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600 tabular-nums" />
             </label>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-white px-3 py-2">
-            <div className="flex flex-wrap gap-4 tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-teal-200 bg-white px-3 py-2.5">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
               <span>RER (70×BB^0.75): <strong className="text-teal-800">{rerKcal} kcal/hr</strong></span>
               <span>Target DER: <strong className="text-teal-800">{derKcal} kcal/hr</strong></span>
               <span>Porsi Harian: <strong className="text-slate-800">{foodGramsDay} g/hr ({gramsPerMeal} g/kali × {feedCount})</strong></span>
@@ -209,7 +209,7 @@ export const InpatientCalculatorsPanel: React.FC<InpatientCalculatorsPanelProps>
                     intervalHours: Math.max(1, Math.round(24 / feedCount)),
                   })
                 }
-                className="rounded-lg bg-teal-700 px-3 py-1 font-semibold text-white hover:bg-teal-800"
+                className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800"
               >
                 Terapkan ke Form Pakan / Standing Order
               </button>
@@ -219,23 +219,23 @@ export const InpatientCalculatorsPanel: React.FC<InpatientCalculatorsPanelProps>
       )}
 
       {mode === 'DOSE' && (
-        <div className="space-y-2.5">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <label>
-              Nama Obat
-              <input value={drugName} onChange={(e) => setDrugName(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1" />
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700">
+              <span>Nama Obat</span>
+              <input value={drugName} onChange={(e) => setDrugName(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600" />
             </label>
-            <label>
-              Dosis (mg/kg)
-              <input type="number" min={0.01} step="0.1" value={doseMgKg} onChange={(e) => setDoseMgKg(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 tabular-nums" />
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700">
+              <span>Dosis (mg/kg)</span>
+              <input type="number" min={0.01} step="0.1" value={doseMgKg} onChange={(e) => setDoseMgKg(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600 tabular-nums" />
             </label>
-            <label>
-              Konsentrasi (mg/ml)
-              <input type="number" min={0.1} step="0.1" value={concMgMl} onChange={(e) => setConcMgMl(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 tabular-nums" />
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700">
+              <span>Konsentrasi (mg/ml)</span>
+              <input type="number" min={0.1} step="0.1" value={concMgMl} onChange={(e) => setConcMgMl(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600 tabular-nums" />
             </label>
-            <label>
-              Interval
-              <select value={freqHours} onChange={(e) => setFreqHours(e.target.value)} className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1">
+            <label className="flex flex-col justify-between gap-1 font-medium text-slate-700">
+              <span>Interval</span>
+              <select value={freqHours} onChange={(e) => setFreqHours(e.target.value)} className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-slate-900 outline-none focus:border-teal-600">
                 <option value="6">q6h (Setiap 6 jam)</option>
                 <option value="8">q8h (Setiap 8 jam)</option>
                 <option value="12">q12h (Setiap 12 jam)</option>
@@ -243,8 +243,8 @@ export const InpatientCalculatorsPanel: React.FC<InpatientCalculatorsPanelProps>
               </select>
             </label>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-white px-3 py-2">
-            <div className="flex flex-wrap gap-4 tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-teal-200 bg-white px-3 py-2.5">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
               <span>Total Dosis: <strong className="text-teal-800">{totalMg} mg</strong></span>
               <span>Volume Sediaan: <strong className="text-teal-800">{volumeMl} ml</strong> per pemberian (q{freqHours}h)</span>
             </div>
@@ -259,7 +259,7 @@ export const InpatientCalculatorsPanel: React.FC<InpatientCalculatorsPanelProps>
                     intervalHours: Number(freqHours) || 12,
                   })
                 }
-                className="rounded-lg bg-teal-700 px-3 py-1 font-semibold text-white hover:bg-teal-800"
+                className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800"
               >
                 Terapkan ke Form Obat / Standing Order
               </button>

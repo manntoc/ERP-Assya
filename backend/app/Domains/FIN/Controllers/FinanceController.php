@@ -4,6 +4,7 @@ namespace App\Domains\FIN\Controllers;
 
 use App\Domains\IAM\Services\AuditLogger;
 use App\Domains\INV\Controllers\ProductInventoryController;
+use App\Domains\INV\Services\StockGuardService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -117,6 +118,7 @@ class FinanceController extends Controller
             'items.*.itemKind' => ['required_with:items', 'in:SERVICE,PRODUCT,BUNDLE'],
             'items.*.itemRefId' => ['required_with:items', 'uuid'],
             'items.*.quantity' => ['required_with:items', 'numeric', 'gt:0'],
+            'items.*.usageUnit' => ['nullable', 'string', 'max:20'],
         ]);
 
         if (empty($validated['items']) && ! empty($validated['appointmentId'])) {
@@ -152,6 +154,7 @@ class FinanceController extends Controller
             $taxTotal = 0.0;
             $linesToInsert = [];
             $commissionCandidates = [];
+            $productDeductionsByProduct = [];
             $invoiceId = (string) Str::uuid();
             $overrideTaxPct = ! empty($validated['taxRateId'])
                 ? (float) (DB::table('tax_rates')->where('id', $validated['taxRateId'])->where('tenant_id', $ctx['tenantId'])->value('rate_percent') ?? 0)
@@ -185,8 +188,18 @@ class FinanceController extends Controller
                     $unitPrice = (float) $resolvedBnd['unitPrice'];
                     $desc = $resolvedBnd['matched'] ? "{$bnd->name} ({$resolvedBnd['groupName']})" : $bnd->name;
                     $taxRateId = null;
+
+                    if (empty($item['stockDeducted'])) {
+                        $bndItems = DB::table('product_bundle_items')->where('bundle_id', $item['itemRefId'])->where('item_kind', 'PRODUCT')->get();
+                        foreach ($bndItems as $bi) {
+                            if ($bi->product_id) {
+                                $productDeductionsByProduct[$bi->product_id] = ($productDeductionsByProduct[$bi->product_id] ?? 0.0) + ($qty * (float) $bi->quantity);
+                            }
+                        }
+                    }
                 } else {
                     $prd = DB::table('products')->where('id', $item['itemRefId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
+                    $qty = StockGuardService::resolveQuantityInBaseUnit($qty, $item['usageUnit'] ?? null, $prd->unit_name);
                     $resolved = ProductInventoryController::resolveVolumePrice(
                         $ctx['tenantId'],
                         $prd->id,
@@ -197,7 +210,14 @@ class FinanceController extends Controller
                     );
                     $unitPrice = (float) $resolved['unitPrice'];
                     $desc = $resolved['matched'] ? "{$prd->name} ({$resolved['ruleName']})" : $prd->name;
+                    if (! empty($item['usageUnit']) && strtolower(trim((string) $item['usageUnit'])) !== strtolower(trim((string) $prd->unit_name))) {
+                        $desc .= " [{$item['quantity']} {$item['usageUnit']}]";
+                    }
                     $taxRateId = $prd->tax_rate_id;
+
+                    if (empty($item['stockDeducted'])) {
+                        $productDeductionsByProduct[$prd->id] = ($productDeductionsByProduct[$prd->id] ?? 0.0) + $qty;
+                    }
                 }
 
                 if ($overrideTaxPct === null) {
@@ -345,60 +365,25 @@ class FinanceController extends Controller
                 }
             }
 
-            // Expand PRODUCT and BUNDLE product components for FEFO batch & ledger deduction
-            $productDeductions = [];
-            foreach ($validated['items'] as $item) {
-                if (! empty($item['stockDeducted'])) {
+            // Assert stock availability for all product & bundle deductions before deducting FEFO batches
+            foreach ($productDeductionsByProduct as $prodId => $reqQty) {
+                $prd = DB::table('products')->where('id', $prodId)->where('tenant_id', $ctx['tenantId'])->first();
+                if (! $prd || ! (bool) $prd->track_inventory) {
                     continue;
                 }
-                $qty = (float) $item['quantity'];
-                if ($item['itemKind'] === 'PRODUCT') {
-                    $productDeductions[] = ['productId' => $item['itemRefId'], 'qty' => $qty];
-                } elseif ($item['itemKind'] === 'BUNDLE') {
-                    $bndItems = DB::table('product_bundle_items')->where('bundle_id', $item['itemRefId'])->where('item_kind', 'PRODUCT')->get();
-                    foreach ($bndItems as $bi) {
-                        if ($bi->product_id) {
-                            $productDeductions[] = ['productId' => $bi->product_id, 'qty' => $qty * (float) $bi->quantity];
-                        }
-                    }
-                }
-            }
-
-            foreach ($productDeductions as $ded) {
-                $qty = $ded['qty'];
-                $batch = DB::table('product_batches')
-                    ->where('tenant_id', $ctx['tenantId'])
-                    ->where('location_id', $validated['locationId'])
-                    ->where('product_id', $ded['productId'])
-                    ->where('qty_remaining', '>=', $qty)
-                    ->orderBy('expiry_date')
-                    ->first();
-                if ($batch) {
-                    DB::table('product_batches')->where('id', $batch->id)->update(['qty_remaining' => $batch->qty_remaining - $qty]);
-                }
-
-                $stockRow = DB::table('product_location_stocks')
-                    ->where('location_id', $validated['locationId'])
-                    ->where('product_id', $ded['productId'])
-                    ->first();
-                if ($stockRow) {
-                    $newQty = max(0, (float) $stockRow->qty_on_hand - $qty);
-                    DB::table('product_location_stocks')->where('id', $stockRow->id)->update(['qty_on_hand' => $newQty, 'updated_at' => now()]);
-                    DB::table('stock_ledger_entries')->insert([
-                        'id' => (string) Str::uuid(),
-                        'tenant_id' => $ctx['tenantId'],
-                        'location_id' => $validated['locationId'],
-                        'product_id' => $ded['productId'],
-                        'batch_id' => $batch?->id,
-                        'movement_type' => 'SALE',
-                        'qty_delta' => -$qty,
-                        'qty_after' => $newQty,
-                        'reference_type' => 'SALES_INVOICE',
-                        'reference_id' => $invoiceId,
-                        'created_by' => $ctx['userId'],
-                        'created_at' => now(),
-                    ]);
-                }
+                StockGuardService::assertAvailable($ctx['tenantId'], $validated['locationId'], $prodId, $reqQty, $prd);
+                StockGuardService::deductFefoAndLedger(
+                    $ctx['tenantId'],
+                    $validated['locationId'],
+                    $prodId,
+                    $reqQty,
+                    'SALE',
+                    'SALES_INVOICE',
+                    $invoiceId,
+                    $ctx['userId'],
+                    "Penjualan POS {$invoiceNo}",
+                    (float) ($prd->cost_price ?? 0)
+                );
             }
 
             return ['id' => $invoiceId, 'invoiceNo' => $invoiceNo, 'totalAmount' => $total];

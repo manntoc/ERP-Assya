@@ -744,7 +744,7 @@ class AssyaErpWorkflowTest extends TestCase
         $ownerToken = $this->loginAs('admin@assya.id');
 
         $custId = DB::table('customers')->value('id');
-        $locId = DB::table('locations')->value('id');
+        $locId = DB::table('locations')->where('code', 'KLN-JKT01')->value('id');
         $svcId = DB::table('services')->value('id');
         $initialBal = (float) DB::table('customer_credit_balances')->where('customer_id', $custId)->value('balance_amount');
 
@@ -3148,5 +3148,119 @@ class AssyaErpWorkflowTest extends TestCase
             4,
             DB::table('appointments')->where('repeat_group_id', $repeatGroupId)->where('notes', 'Jadwal seri digeser 1 jam')->count()
         );
+    }
+
+    public function test_product_0_stock_prevention_and_liter_to_ml_deduction_across_pos_cart_inpatient_and_rx(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $headers = ['Authorization' => "Bearer {$ownerToken}"];
+
+        $locId = DB::table('locations')->where('code', 'KLN-JKT01')->value('id');
+        $custId = DB::table('customers')->value('id');
+        $subId = DB::table('customer_sub_accounts')->value('id');
+        $staffId = DB::table('staff_profiles')->value('id');
+        $svcId = DB::table('services')->value('id');
+
+        // 1. Create a 0-stock tracked product (allowBackorder=false) -> MUST be blocked everywhere
+        $zeroProdId = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'sku' => 'ZERO-STK-01',
+            'name' => 'Obat Stok Kosong',
+            'productType' => 'STANDARD',
+            'unitName' => 'Botol',
+            'sellPrice' => 50000,
+            'costPrice' => 25000,
+            'initialStock' => 0,
+            'locationId' => $locId,
+            'trackInventory' => true,
+            'allowBackorder' => false,
+            'checkStockOnCart' => true,
+        ])->assertStatus(201)->json('data.id');
+
+        // POS blocks 0-stock product
+        $this->withHeaders($headers)->postJson('/api/v1/sales-invoices', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'items' => [['itemKind' => 'PRODUCT', 'itemRefId' => $zeroProdId, 'quantity' => 1]],
+        ])->assertStatus(422)->assertJsonPath('error.code', 'OUT_OF_STOCK');
+
+        // Booking Overview cart & Inpatient Observation block 0-stock product
+        $apptId = $this->withHeaders($headers)->postJson('/api/v1/appointments', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $subId,
+            'serviceId' => $svcId,
+            'staffId' => $staffId,
+            'startAt' => now()->addDays(6)->setTime(14, 0)->toIso8601String(),
+            'endAt' => now()->addDays(6)->setTime(14, 30)->toIso8601String(),
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/cart-items", [
+            'itemKind' => 'PRODUCT',
+            'itemRefId' => $zeroProdId,
+            'quantity' => 1,
+        ])->assertStatus(422)->assertJsonPath('error.code', 'OUT_OF_STOCK');
+
+        $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/inpatient-logs", [
+            'category' => 'MEDICATION',
+            'instruction' => 'Coba pakai stok 0',
+            'billableKind' => 'PRODUCT',
+            'productId' => $zeroProdId,
+            'billableQty' => 1,
+            'taskStatus' => 'DONE',
+        ])->assertStatus(422)->assertJsonPath('error.code', 'OUT_OF_STOCK');
+
+        // Prescription blocks 0-stock product
+        $this->withHeaders($headers)->postJson('/api/v1/prescriptions', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $subId,
+            'prescriberStaffId' => $staffId,
+            'productId' => $zeroProdId,
+            'quantity' => 1,
+            'dosageInstruction' => '1x sehari',
+        ])->assertStatus(422)->assertJsonPath('error.code', 'OUT_OF_STOCK');
+
+        // 2. Create a 1 Liter product (Rp 100.000 / Liter) and deduct in ml (250 ml POS + 5 ml Inpatient)
+        $literProdId = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'sku' => 'INF-NACL-1L',
+            'name' => 'Cairan Infus NaCl',
+            'productType' => 'STANDARD',
+            'unitName' => 'Liter',
+            'sellPrice' => 100000,
+            'costPrice' => 40000,
+            'initialStock' => 1,
+            'locationId' => $locId,
+            'trackInventory' => true,
+        ])->assertStatus(201)->json('data.id');
+
+        // POS takes 250 ml -> bills 0.25 x 100.000 = 25.000 and leaves 0.75 Liter
+        $posRes = $this->withHeaders($headers)->postJson('/api/v1/sales-invoices', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'items' => [['itemKind' => 'PRODUCT', 'itemRefId' => $literProdId, 'quantity' => 250, 'usageUnit' => 'ml']],
+        ])->assertStatus(201);
+        $this->assertEqualsWithDelta(25000.0, (float) DB::table('sales_invoices')->where('id', $posRes->json('data.id'))->value('subtotal'), 0.01);
+        $this->assertEqualsWithDelta(0.75, (float) DB::table('product_location_stocks')->where('location_id', $locId)->where('product_id', $literProdId)->value('qty_on_hand'), 0.0001);
+
+        // Inpatient Observation takes 5 ml (0.005 Liter) -> leaves 0.745 Liter (verifying 4-decimal precision!)
+        $this->withHeaders($headers)->postJson("/api/v1/appointments/{$apptId}/inpatient-logs", [
+            'category' => 'FLUID_THERAPY',
+            'instruction' => 'Bolus NaCl 5 ml',
+            'billableKind' => 'PRODUCT',
+            'productId' => $literProdId,
+            'billableQty' => 5,
+            'usageUnit' => 'ml',
+            'taskStatus' => 'DONE',
+        ])->assertStatus(201);
+
+        $this->assertEqualsWithDelta(0.745, (float) DB::table('product_location_stocks')->where('location_id', $locId)->where('product_id', $literProdId)->value('qty_on_hand'), 0.0001);
+
+        // Trying to take 800 ml (0.8 L) when only 0.745 L remains -> blocked with INSUFFICIENT_STOCK
+        $this->withHeaders($headers)->postJson('/api/v1/sales-invoices', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'items' => [['itemKind' => 'PRODUCT', 'itemRefId' => $literProdId, 'quantity' => 800, 'usageUnit' => 'ml']],
+        ])->assertStatus(422)->assertJsonPath('error.code', 'INSUFFICIENT_STOCK');
     }
 }

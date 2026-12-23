@@ -368,7 +368,7 @@ class ApiClient {
     taxRateId?: string | null;
     staffId?: string | null;
     notes?: string;
-    items: Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; quantity: number }>;
+    items: Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; quantity: number; usageUnit?: string }>;
   }) {
     return this.request<{ id: string; invoiceNo: string; totalAmount: number }>('/sales-invoices', {
       method: 'POST',

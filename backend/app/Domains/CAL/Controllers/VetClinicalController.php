@@ -5,6 +5,7 @@ namespace App\Domains\CAL\Controllers;
 use App\Domains\CAL\Services\InpatientBillingService;
 use App\Domains\IAM\Services\AuditLogger;
 use App\Domains\INT\Services\MediaStorageService;
+use App\Domains\INV\Services\StockGuardService;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -289,6 +290,7 @@ class VetClinicalController extends Controller
             'productId' => ['nullable', 'uuid'],
             'serviceId' => ['nullable', 'uuid'],
             'billableQty' => ['nullable', 'numeric', 'gt:0'],
+            'usageUnit' => ['nullable', 'string', 'max:20'],
             'autoBillOnDone' => ['nullable', 'boolean'],
             'taskStatus' => ['nullable', 'in:PENDING,DONE,SKIPPED'],
         ], [
@@ -296,7 +298,16 @@ class VetClinicalController extends Controller
             'temperatureC.max' => 'Suhu tubuh (°C) maksimal 50°C.',
         ]);
 
+        $effectiveQty = (float) ($validated['billableQty'] ?? 1);
         $status = $validated['taskStatus'] ?? 'PENDING';
+        if (($validated['billableKind'] ?? null) === 'PRODUCT' && ! empty($validated['productId'])) {
+            $prd = DB::table('products')->where('id', $validated['productId'])->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+            $effectiveQty = StockGuardService::resolveQuantityInBaseUnit($effectiveQty, $validated['usageUnit'] ?? null, $prd->unit_name);
+            if ($status === 'DONE' || ($status === 'PENDING' && (bool) ($prd->check_stock_on_cart ?? true))) {
+                StockGuardService::assertAvailable($ctx['tenantId'], $appt->location_id, $prd->id, $effectiveQty, $prd);
+            }
+        }
+
         $id = (string) Str::uuid();
         DB::table('inpatient_observation_logs')->insert([
             'id' => $id,
@@ -317,7 +328,7 @@ class VetClinicalController extends Controller
             'billable_kind' => $validated['billableKind'] ?? null,
             'product_id' => ($validated['billableKind'] ?? null) === 'PRODUCT' ? ($validated['productId'] ?? null) : null,
             'service_id' => ($validated['billableKind'] ?? null) === 'SERVICE' ? ($validated['serviceId'] ?? null) : null,
-            'billable_qty' => $validated['billableQty'] ?? 1,
+            'billable_qty' => $effectiveQty,
             'auto_bill_on_done' => array_key_exists('autoBillOnDone', $validated) ? (bool) $validated['autoBillOnDone'] : true,
             'task_status' => $status,
             'completed_by_staff_id' => $status === 'DONE' ? $ctx['staffId'] : null,

@@ -5,6 +5,7 @@ import { ClinicLetterhead } from '../components/ClinicLetterhead';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
 import { useRealtimePoll } from '../utils/realtimeSync';
+import { convertToProductBaseQty, formatProductOptionLabel, formatStockQty, getCompatibleUnits, isProductOutOfStock } from '../utils/unitConversion';
 
 interface FinancePosViewProps {
   invoices: SalesInvoiceItem[];
@@ -17,7 +18,7 @@ interface FinancePosViewProps {
   quickAction?: 'CREATE_INVOICE' | null;
   onClearQuickAction?: () => void;
   onRefresh: () => Promise<void>;
-  onCreateInvoice: (payload: { customerId: string; subAccountId?: string | null; discountId?: string | null; taxRateId?: string | null; staffId?: string | null; notes?: string; items: Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; quantity: number }> }) => Promise<void>;
+  onCreateInvoice: (payload: { customerId: string; subAccountId?: string | null; discountId?: string | null; taxRateId?: string | null; staffId?: string | null; notes?: string; items: Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; quantity: number; usageUnit?: string }> }) => Promise<void>;
   onDeleteInvoice: (invoiceId: string) => Promise<void>;
   onPayInvoice: (invoiceId: string, method: string, amount: number) => void;
 }
@@ -52,7 +53,9 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
   const [itemKind, setItemKind] = useState<'SERVICE' | 'PRODUCT'>('SERVICE');
   const [itemRefId, setItemRefId] = useState(services[0]?.id ?? '');
   const [qty, setQty] = useState('1');
-  const [cartItems, setCartItems] = useState<Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; name: string; unitPrice: number; quantity: number }>>([]);
+  const [usageUnit, setUsageUnit] = useState('');
+  const [posFormError, setPosFormError] = useState<string | null>(null);
+  const [cartItems, setCartItems] = useState<Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; name: string; unitPrice: number; quantity: number; usageUnit?: string }>>([]);
   const [discountId, setDiscountId] = useState('');
   const [taxRateId, setTaxRateId] = useState('');
   const [staffId, setStaffId] = useState('');
@@ -177,33 +180,50 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
   const selected = invoices.find((i) => i.id === selectedId) ?? invoices[0] ?? null;
 
   const addCartLine = () => {
-    const q = Math.max(1, Number(qty) || 1);
+    setPosFormError(null);
+    const q = Math.max(0.0001, Number(qty) || 1);
     if (itemKind === 'SERVICE') {
       const s = services.find((x) => x.id === itemRefId) ?? services[0];
       if (!s) return;
       setCartItems((prev) => [...prev, { itemKind: 'SERVICE', itemRefId: s.id, name: s.name, unitPrice: s.basePrice, quantity: q }]);
     } else {
-      const p = products.find((x) => x.id === itemRefId) ?? products[0];
+      const p = products.find((x) => x.id === itemRefId) ?? products.find((x) => !isProductOutOfStock(x));
       if (!p) return;
-      setCartItems((prev) => [...prev, { itemKind: 'PRODUCT', itemRefId: p.id, name: p.name, unitPrice: p.sellPrice, quantity: q }]);
+      const chosenUnit = usageUnit || p.unitName;
+      const effectiveQty = convertToProductBaseQty(q, chosenUnit, p.unitName);
+      if (isProductOutOfStock(p)) {
+        setPosFormError(`Stok produk "${p.name}" habis (0 ${p.unitName}) dan tidak dapat diambil.`);
+        return;
+      }
+      if (p.trackInventory !== false && !p.allowBackorder && effectiveQty > p.qtyOnHand) {
+        setPosFormError(`Stok "${p.name}" tidak mencukupi (tersedia: ${formatStockQty(p.qtyOnHand)} ${p.unitName}, diminta: ${formatStockQty(effectiveQty)} ${p.unitName}).`);
+        return;
+      }
+      const displayName = chosenUnit.toLowerCase() !== p.unitName.toLowerCase() ? `${p.name} (${q} ${chosenUnit})` : p.name;
+      setCartItems((prev) => [...prev, { itemKind: 'PRODUCT', itemRefId: p.id, name: displayName, unitPrice: p.sellPrice, quantity: q, usageUnit: chosenUnit }]);
     }
     setQty('1');
   };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPosFormError(null);
     const cust = customers.find((c) => c.id === customerId);
     const itemsToSend =
       cartItems.length > 0
-        ? cartItems.map((c) => ({ itemKind: c.itemKind, itemRefId: c.itemRefId, quantity: c.quantity }))
-        : [{ itemKind, itemRefId, quantity: Number(qty) || 1 }];
-    await onCreateInvoice({ customerId, subAccountId: cust?.subAccounts[0]?.id ?? null, discountId: discountId || null, taxRateId: taxRateId || null, staffId: staffId || null, notes, items: itemsToSend });
-    setCartItems([]);
-    setDiscountId('');
-    setTaxRateId('');
-    setStaffId('');
-    setModalOpen(false);
-    void loadSubmodules();
+        ? cartItems.map((c) => ({ itemKind: c.itemKind, itemRefId: c.itemRefId, quantity: c.quantity, ...(c.usageUnit ? { usageUnit: c.usageUnit } : {}) }))
+        : [{ itemKind, itemRefId, quantity: Math.max(0.0001, Number(qty) || 1), ...(itemKind === 'PRODUCT' && usageUnit ? { usageUnit } : {}) }];
+    try {
+      await onCreateInvoice({ customerId, subAccountId: cust?.subAccounts[0]?.id ?? null, discountId: discountId || null, taxRateId: taxRateId || null, staffId: staffId || null, notes, items: itemsToSend });
+      setCartItems([]);
+      setDiscountId('');
+      setTaxRateId('');
+      setStaffId('');
+      setModalOpen(false);
+      void loadSubmodules();
+    } catch (err) {
+      setPosFormError(err instanceof Error ? err.message : 'Gagal menerbitkan invoice.');
+    }
   };
 
   const filteredExpenses = expenses.filter((e) => e.status === expenseTab);
@@ -730,30 +750,100 @@ export const FinancePosView: React.FC<FinancePosViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <form onSubmit={handleCreateSubmit} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border bg-white p-4 sm:p-6">
             <div className="flex items-center justify-between"><h2 className="text-lg font-bold">Buat Invoice POS (Multi-Item)</h2><button type="button" onClick={() => setModalOpen(false)}><X className="h-4 w-4" /></button></div>
+            {posFormError && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{posFormError}</div>}
             <div className="space-y-3 text-sm">
               <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="w-full rounded-xl border px-3 py-2">{customers.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}</select>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-12">
-                <select value={itemKind} onChange={(e) => { const n = e.target.value as 'SERVICE' | 'PRODUCT'; setItemKind(n); setItemRefId(n === 'SERVICE' ? (services[0]?.id ?? '') : (products[0]?.id ?? '')); }} className="rounded-xl border px-2 py-2 text-xs sm:col-span-3"><option value="SERVICE">Servis</option><option value="PRODUCT">Produk</option></select>
-                <select value={itemRefId} onChange={(e) => setItemRefId(e.target.value)} className="col-span-2 rounded-xl border px-2 py-2 text-xs sm:col-span-5">
-                  {itemKind === 'SERVICE' ? services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>) : products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-                <input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} className="rounded-xl border px-2 py-2 text-xs sm:col-span-2" />
-                <button type="button" onClick={addCartLine} className="rounded-xl bg-slate-800 px-2 py-2 text-xs font-semibold text-white sm:col-span-2">+ Item</button>
-              </div>
+              {(() => {
+                const selectedProd = itemKind === 'PRODUCT' ? products.find((p) => p.id === itemRefId) : undefined;
+                const unitOptions = selectedProd ? getCompatibleUnits(selectedProd.unitName) : [];
+                const activeUnit = selectedProd ? (usageUnit || selectedProd.unitName) : '';
+                const converted = selectedProd ? convertToProductBaseQty(Number(qty) || 0, activeUnit, selectedProd.unitName) : 0;
+                return (
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-12">
+                      <select
+                        value={itemKind}
+                        onChange={(e) => {
+                          const n = e.target.value as 'SERVICE' | 'PRODUCT';
+                          setPosFormError(null);
+                          setItemKind(n);
+                          if (n === 'SERVICE') {
+                            setItemRefId(services[0]?.id ?? '');
+                            setUsageUnit('');
+                          } else {
+                            const firstAvail = products.find((p) => !isProductOutOfStock(p)) ?? products[0];
+                            setItemRefId(firstAvail?.id ?? '');
+                            setUsageUnit(firstAvail?.unitName ?? '');
+                          }
+                        }}
+                        className="rounded-xl border px-2 py-2 text-xs sm:col-span-3"
+                      >
+                        <option value="SERVICE">Servis</option>
+                        <option value="PRODUCT">Produk</option>
+                      </select>
+                      <select
+                        value={itemRefId}
+                        onChange={(e) => {
+                          setPosFormError(null);
+                          setItemRefId(e.target.value);
+                          const p = products.find((x) => x.id === e.target.value);
+                          if (p) setUsageUnit(p.unitName);
+                        }}
+                        className="col-span-2 rounded-xl border px-2 py-2 text-xs sm:col-span-5"
+                      >
+                        {itemKind === 'SERVICE'
+                          ? services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)
+                          : products.map((p) => (
+                              <option key={p.id} value={p.id} disabled={isProductOutOfStock(p)}>
+                                {formatProductOptionLabel(p)}
+                              </option>
+                            ))}
+                      </select>
+                      <input type="number" min={0.001} step="any" value={qty} onChange={(e) => setQty(e.target.value)} className="rounded-xl border px-2 py-2 text-xs tabular-nums sm:col-span-2" />
+                      <button type="button" onClick={addCartLine} className="rounded-xl bg-slate-800 px-2 py-2 text-xs font-semibold text-white sm:col-span-2">+ Item</button>
+                    </div>
+                    {selectedProd && unitOptions.length > 1 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-teal-50/70 px-2.5 py-1.5 text-[11px] text-teal-900">
+                        <label className="inline-flex items-center gap-1.5 font-semibold">
+                          Satuan Pengambilan:
+                          <select value={activeUnit} onChange={(e) => setUsageUnit(e.target.value)} className="rounded border border-teal-300 bg-white px-2 py-0.5 font-semibold">
+                            {unitOptions.map((u) => <option key={u} value={u}>{u}</option>)}
+                          </select>
+                        </label>
+                        {activeUnit.toLowerCase() !== selectedProd.unitName.toLowerCase() && (
+                          <span className="tabular-nums font-medium">
+                            Setara <strong>{formatStockQty(converted)} {selectedProd.unitName}</strong> (Rp {Math.round(converted * selectedProd.sellPrice).toLocaleString('id-ID')})
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {cartItems.length > 0 && (
                 <div className="max-h-36 overflow-y-auto rounded-xl border bg-slate-50 p-2 space-y-1 text-xs">
-                  {cartItems.map((it, idx) => (
-                    <div key={`${it.itemRefId}-${idx}`} className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1.5">
-                      <span><span className="font-bold text-teal-700">[{it.itemKind}]</span> {it.name} &times; {it.quantity}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="tabular-nums font-semibold">Rp {(it.unitPrice * it.quantity).toLocaleString('id-ID')}</span>
-                        <button type="button" onClick={() => setCartItems((p) => p.filter((_, i) => i !== idx))} className="text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                  {cartItems.map((it, idx) => {
+                    const prd = it.itemKind === 'PRODUCT' ? products.find((p) => p.id === it.itemRefId) : undefined;
+                    const effQty = prd ? convertToProductBaseQty(it.quantity, it.usageUnit, prd.unitName) : it.quantity;
+                    return (
+                      <div key={`${it.itemRefId}-${idx}`} className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1.5">
+                        <span><span className="font-bold text-teal-700">[{it.itemKind}]</span> {it.name} {it.usageUnit && prd && it.usageUnit.toLowerCase() !== prd.unitName.toLowerCase() ? '' : `× ${it.quantity}`}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="tabular-nums font-semibold">Rp {Math.round(it.unitPrice * effQty).toLocaleString('id-ID')}</span>
+                          <button type="button" onClick={() => setCartItems((p) => p.filter((_, i) => i !== idx))} className="text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   <div className="flex justify-between px-2 pt-1 font-bold text-teal-800">
                     <span>Estimasi Subtotal Keranjang</span>
-                    <span className="tabular-nums">Rp {cartItems.reduce((sum, x) => sum + x.unitPrice * x.quantity, 0).toLocaleString('id-ID')}</span>
+                    <span className="tabular-nums">
+                      Rp {cartItems.reduce((sum, x) => {
+                        const prd = x.itemKind === 'PRODUCT' ? products.find((p) => p.id === x.itemRefId) : undefined;
+                        const effQty = prd ? convertToProductBaseQty(x.quantity, x.usageUnit, prd.unitName) : x.quantity;
+                        return sum + Math.round(x.unitPrice * effQty);
+                      }, 0).toLocaleString('id-ID')}
+                    </span>
                   </div>
                 </div>
               )}

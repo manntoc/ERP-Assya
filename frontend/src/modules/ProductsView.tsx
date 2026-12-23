@@ -33,6 +33,7 @@ import { MaskedCostCell } from '../components/MaskedCostCell';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
 import { getProductSubmoduleSegment, setHashRoute, type ParsedRoute } from '../utils/deepLink';
+import { convertToProductBaseQty, formatStockQty, getCompatibleUnits } from '../utils/unitConversion';
 import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface ProductsViewProps {
@@ -185,7 +186,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
 
   // Stock Adjust / Transfer / Split Modals
   const [stockModal, setStockModal] = useState<{ mode: 'ADJUST' | 'TRANSFER'; product: ProductItem } | null>(null);
-  const [stockForm, setStockForm] = useState({ locationId: locations[0]?.id ?? '', targetLocationId: locations[1]?.id ?? '', qtyDelta: '5', batchNumber: '', unitCost: '', notes: '' });
+  const [stockForm, setStockForm] = useState({ locationId: locations[0]?.id ?? '', targetLocationId: locations[1]?.id ?? '', qtyDelta: '5', usageUnit: '', batchNumber: '', unitCost: '', notes: '' });
+  const [stockError, setStockError] = useState<string | null>(null);
   const [splitModalProduct, setSplitModalProduct] = useState<ProductItem | null>(null);
   const [splitForm, setSplitForm] = useState({ locationId: locations[0]?.id ?? '', targetProductId: '', sourceQtyUsed: '1', targetQtyProduced: '10', notes: '' });
 
@@ -588,19 +590,25 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
   const handleStockAdjustSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stockModal || !liveConnected) return;
-    await api.post(`/products/${stockModal.product.id}/adjust-stock`, {
-      mode: stockModal.mode,
-      locationId: stockForm.locationId || locations[0]?.id,
-      targetLocationId: stockModal.mode === 'TRANSFER' ? stockForm.targetLocationId : null,
-      qtyDelta: Number(stockForm.qtyDelta),
-      batchNumber: stockForm.batchNumber || null,
-      unitCost: stockForm.unitCost ? Number(stockForm.unitCost) : null,
-      notes: stockForm.notes || null,
-    });
-    setStockModal(null);
-    await onRefresh();
-    await loadSubmodules();
-    if (selectedProductId) await loadProductOverview(selectedProductId);
+    setStockError(null);
+    try {
+      await api.post(`/products/${stockModal.product.id}/adjust-stock`, {
+        mode: stockModal.mode,
+        locationId: stockForm.locationId || locations[0]?.id,
+        targetLocationId: stockModal.mode === 'TRANSFER' ? stockForm.targetLocationId : null,
+        qtyDelta: Number(stockForm.qtyDelta),
+        ...(stockForm.usageUnit ? { usageUnit: stockForm.usageUnit } : {}),
+        batchNumber: stockForm.batchNumber || null,
+        unitCost: stockForm.unitCost ? Number(stockForm.unitCost) : null,
+        notes: stockForm.notes || null,
+      });
+      setStockModal(null);
+      await onRefresh();
+      await loadSubmodules();
+      if (selectedProductId) await loadProductOverview(selectedProductId);
+    } catch (err) {
+      setStockError(err instanceof Error ? err.message : 'Gagal memproses penyesuaian stok.');
+    }
   };
 
   const handleSplitSubmit = async (e: React.FormEvent) => {
@@ -819,8 +827,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => { setSplitForm({ locationId: locations[0]?.id ?? '', targetProductId: products.find((p) => p.id !== selectedProduct.id)?.id ?? '', sourceQtyUsed: '1', targetQtyProduced: '10', notes: '' }); setSplitModalProduct(selectedProduct); }} className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Split className="h-3.5 w-3.5" /> Bagikan (Split)</button>
-              <button type="button" onClick={() => { setStockForm({ locationId: locations[0]?.id ?? '', targetLocationId: locations[1]?.id ?? '', qtyDelta: '5', batchNumber: '', unitCost: String(selectedProduct.costPrice ?? ''), notes: '' }); setStockModal({ mode: 'ADJUST', product: selectedProduct }); }} className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><SlidersHorizontal className="h-3.5 w-3.5" /> Sesuaikan Stok</button>
-              <button type="button" onClick={() => { setStockForm({ locationId: locations[0]?.id ?? '', targetLocationId: locations[1]?.id ?? locations[0]?.id ?? '', qtyDelta: '1', batchNumber: '', unitCost: '', notes: '' }); setStockModal({ mode: 'TRANSFER', product: selectedProduct }); }} className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><ArrowRightLeft className="h-3.5 w-3.5" /> Transfer</button>
+              <button type="button" onClick={() => { setStockError(null); setStockForm({ locationId: locations[0]?.id ?? '', targetLocationId: locations[1]?.id ?? '', qtyDelta: '5', usageUnit: selectedProduct.unitName, batchNumber: '', unitCost: String(selectedProduct.costPrice ?? ''), notes: '' }); setStockModal({ mode: 'ADJUST', product: selectedProduct }); }} className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><SlidersHorizontal className="h-3.5 w-3.5" /> Sesuaikan Stok</button>
+              <button type="button" onClick={() => { setStockError(null); setStockForm({ locationId: locations[0]?.id ?? '', targetLocationId: locations[1]?.id ?? locations[0]?.id ?? '', qtyDelta: '1', usageUnit: selectedProduct.unitName, batchNumber: '', unitCost: '', notes: '' }); setStockModal({ mode: 'TRANSFER', product: selectedProduct }); }} className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><ArrowRightLeft className="h-3.5 w-3.5" /> Transfer</button>
               <button type="button" onClick={() => openEditProduct(selectedProduct)} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white"><Pencil className="h-3.5 w-3.5" /> Edit</button>
             </div>
           </div>
@@ -1697,18 +1705,39 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
       )}
 
       {/* ADJUST / TRANSFER STOCK MODAL */}
-      {stockModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form onSubmit={handleStockAdjustSubmit} className="w-full max-w-md space-y-3 rounded-2xl border bg-white p-6 text-xs">
-            <div className="flex items-center justify-between border-b pb-2"><h2 className="text-base font-bold">{stockModal.mode === 'ADJUST' ? 'Sesuaikan Stok' : 'Transfer Stok Antar Cabang'}</h2><button type="button" onClick={() => setStockModal(null)}><X className="h-4 w-4" /></button></div>
-            <div><label className="font-semibold">{stockModal.mode === 'ADJUST' ? 'Lokasi' : 'Lokasi Asal'}</label><select value={stockForm.locationId} onChange={(e) => setStockForm({ ...stockForm, locationId: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>
-            {stockModal.mode === 'TRANSFER' && <div><label className="font-semibold">Lokasi Tujuan</label><select value={stockForm.targetLocationId} onChange={(e) => setStockForm({ ...stockForm, targetLocationId: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>}
-            <div><label className="font-semibold">{stockModal.mode === 'ADJUST' ? 'Delta (+/-)' : 'Jumlah Transfer'}</label><input type="number" required value={stockForm.qtyDelta} onChange={(e) => setStockForm({ ...stockForm, qtyDelta: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></div>
-            <div><label className="font-semibold">Catatan</label><input value={stockForm.notes} onChange={(e) => setStockForm({ ...stockForm, notes: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2" /></div>
-            <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setStockModal(null)} className="rounded-xl border px-4 py-2">Batal</button><button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 font-semibold text-white">Proses</button></div>
-          </form>
-        </div>
-      )}
+      {stockModal && (() => {
+        const units = getCompatibleUnits(stockModal.product.unitName);
+        const activeUnit = stockForm.usageUnit || stockModal.product.unitName;
+        const converted = convertToProductBaseQty(Number(stockForm.qtyDelta) || 0, activeUnit, stockModal.product.unitName);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <form onSubmit={handleStockAdjustSubmit} className="w-full max-w-md space-y-3 rounded-2xl border bg-white p-6 text-xs">
+              <div className="flex items-center justify-between border-b pb-2"><h2 className="text-base font-bold">{stockModal.mode === 'ADJUST' ? 'Sesuaikan Stok' : 'Transfer Stok Antar Cabang'}: {stockModal.product.name}</h2><button type="button" onClick={() => { setStockError(null); setStockModal(null); }}><X className="h-4 w-4" /></button></div>
+              {stockError && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-medium text-rose-700">{stockError}</div>}
+              <div><label className="font-semibold">{stockModal.mode === 'ADJUST' ? 'Lokasi' : 'Lokasi Asal'}</label><select value={stockForm.locationId} onChange={(e) => setStockForm({ ...stockForm, locationId: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>
+              {stockModal.mode === 'TRANSFER' && <div><label className="font-semibold">Lokasi Tujuan</label><select value={stockForm.targetLocationId} onChange={(e) => setStockForm({ ...stockForm, targetLocationId: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>}
+              <div>
+                <label className="font-semibold">{stockModal.mode === 'ADJUST' ? 'Delta (+/-)' : 'Jumlah Transfer'}</label>
+                <div className="mt-1 flex gap-2">
+                  <input type="number" step="any" required value={stockForm.qtyDelta} onChange={(e) => setStockForm({ ...stockForm, qtyDelta: e.target.value })} className="flex-1 rounded-xl border px-3 py-2 text-sm tabular-nums" />
+                  {units.length > 1 && (
+                    <select value={activeUnit} onChange={(e) => setStockForm({ ...stockForm, usageUnit: e.target.value })} className="rounded-xl border bg-slate-50 px-3 py-2 font-semibold">
+                      {units.map((u) => <option key={u} value={u}>{u}</option>)}
+                    </select>
+                  )}
+                </div>
+                {units.length > 1 && activeUnit.toLowerCase() !== stockModal.product.unitName.toLowerCase() && (
+                  <p className="mt-1 text-[11px] font-medium text-teal-800">
+                    Setara {formatStockQty(converted)} {stockModal.product.unitName}
+                  </p>
+                )}
+              </div>
+              <div><label className="font-semibold">Catatan</label><input value={stockForm.notes} onChange={(e) => setStockForm({ ...stockForm, notes: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2" /></div>
+              <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => { setStockError(null); setStockModal(null); }} className="rounded-xl border px-4 py-2">Batal</button><button type="submit" className="rounded-xl bg-teal-700 px-4 py-2 font-semibold text-white">Proses</button></div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* HISTORY CHANGE DIFF MODAL */}
       {diffHistory && (

@@ -666,7 +666,7 @@ export function App() {
     setAppointments((prev) => prev.filter((a) => a.id !== appointmentId));
   };
 
-  const handleCreateInvoice = async (payload: { customerId: string; subAccountId?: string | null; discountId?: string | null; taxRateId?: string | null; staffId?: string | null; notes?: string; items: Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; quantity: number }> }) => {
+  const handleCreateInvoice = async (payload: { customerId: string; subAccountId?: string | null; discountId?: string | null; taxRateId?: string | null; staffId?: string | null; notes?: string; items: Array<{ itemKind: 'SERVICE' | 'PRODUCT'; itemRefId: string; quantity: number; usageUnit?: string }> }) => {
     if (liveConnected) {
       await api.createSalesInvoice({ ...payload, locationId: activeLocationId });
       await syncFromApi(activeLocationId);

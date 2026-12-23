@@ -6,6 +6,7 @@ use App\Domains\CAL\Services\InpatientBillingService;
 use App\Domains\CAL\Services\OutboundMessagingService;
 use App\Domains\CRM\Services\CustomerLookupService;
 use App\Domains\IAM\Services\AuditLogger;
+use App\Domains\INV\Services\StockGuardService;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -2252,6 +2253,7 @@ class CalendarController extends Controller
             'itemKind' => ['required', 'in:SERVICE,PRODUCT'],
             'itemRefId' => ['required', 'uuid'],
             'quantity' => ['required', 'numeric', 'gt:0'],
+            'usageUnit' => ['nullable', 'string', 'max:20'],
             'isPrescribed' => ['nullable', 'boolean'],
         ]);
 
@@ -2260,9 +2262,22 @@ class CalendarController extends Controller
             $desc = $svc->name;
             $price = (float) $svc->base_price;
             $isRx = false;
+            $effectiveQty = (float) $validated['quantity'];
         } else {
             $prd = DB::table('products')->where('id', $validated['itemRefId'])->where('tenant_id', $ctx['tenantId'])->firstOrFail();
+            $effectiveQty = StockGuardService::resolveQuantityInBaseUnit((float) $validated['quantity'], $validated['usageUnit'] ?? null, $prd->unit_name);
+            if ((bool) ($prd->check_stock_on_cart ?? true)) {
+                $pendingCartQty = (float) DB::table('appointment_cart_items')
+                    ->where('appointment_id', $appt->id)
+                    ->where('product_id', $prd->id)
+                    ->where('stock_deducted', false)
+                    ->sum('quantity');
+                StockGuardService::assertAvailable($ctx['tenantId'], $appt->location_id, $prd->id, $pendingCartQty + $effectiveQty, $prd);
+            }
             $desc = $prd->name;
+            if (! empty($validated['usageUnit']) && strtolower(trim((string) $validated['usageUnit'])) !== strtolower(trim((string) $prd->unit_name))) {
+                $desc .= " [{$validated['quantity']} {$validated['usageUnit']}]";
+            }
             $price = (float) $prd->sell_price;
             $isRx = (bool) ($validated['isPrescribed'] ?? ($prd->is_prescription_required || $prd->is_psychotropic));
         }
@@ -2276,7 +2291,7 @@ class CalendarController extends Controller
             'service_id' => $validated['itemKind'] === 'SERVICE' ? $validated['itemRefId'] : null,
             'product_id' => $validated['itemKind'] === 'PRODUCT' ? $validated['itemRefId'] : null,
             'description' => $desc,
-            'quantity' => $validated['quantity'],
+            'quantity' => $effectiveQty,
             'unit_price' => $price,
             'is_prescribed' => $isRx,
             'is_dispensed' => false,

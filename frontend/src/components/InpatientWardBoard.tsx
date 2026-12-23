@@ -149,41 +149,59 @@ export const InpatientWardBoard: React.FC<InpatientWardBoardProps> = ({
       </div>
 
       {/* TOOLBAR */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-3.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <select value={locFilter} onChange={(e) => setLocFilter(e.target.value)} className="rounded-xl border px-3 py-1.5 font-semibold">
+      <div
+        className="flex flex-col gap-2.5 rounded-2xl border bg-white p-3 text-xs xl:flex-row xl:items-center xl:justify-between"
+        style={{ borderColor: 'var(--border-default)' }}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <select
+            value={locFilter}
+            onChange={(e) => setLocFilter(e.target.value)}
+            className="h-8 max-w-[175px] truncate rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 text-xs font-semibold text-slate-700 outline-none focus:border-teal-600"
+          >
             <option value="">Semua Cabang</option>
             {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>
-          {(['ALL', 'GENERAL', 'ICU', 'ISOLATION', 'BOARDING'] as const).map((z) => (
-            <button
-              key={z}
-              type="button"
-              onClick={() => setZoneFilter(z)}
-              className="rounded-xl px-3 py-1.5 font-semibold transition"
-              style={zoneFilter === z ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : { color: 'var(--text-secondary)' }}
-            >
-              {z === 'ALL' ? 'Semua Bangsal' : z === 'GENERAL' ? 'Umum/Bedah' : z === 'ICU' ? 'ICU/Oksigen' : z === 'ISOLATION' ? 'Isolasi Virus' : 'Boarding'}
-            </button>
-          ))}
+
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50/90 p-0.5">
+            {(['ALL', 'GENERAL', 'ICU', 'ISOLATION', 'BOARDING'] as const).map((z) => {
+              const active = zoneFilter === z;
+              return (
+                <button
+                  key={z}
+                  type="button"
+                  onClick={() => setZoneFilter(z)}
+                  className={`h-7 whitespace-nowrap rounded-lg px-2.5 font-semibold transition ${
+                    active
+                      ? 'bg-teal-700 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  }`}
+                >
+                  {z === 'ALL' ? 'Semua Bangsal' : z === 'GENERAL' ? 'Umum/Bedah' : z === 'ICU' ? 'ICU/Oksigen' : z === 'ISOLATION' ? 'Isolasi Virus' : 'Boarding'}
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2 xl:justify-end">
           <button
             type="button"
             disabled={!liveConnected}
+            title="Tagihkan Sewa Kandang Hari Ini"
             onClick={async () => {
               const res = await api.post<{ appointmentsProcessed: number; daysAdded: number; totalAmountAdded: number }>('/inpatient/accrue-daily-charges');
               setNotice(`Auto-billing sewa kandang selesai: ${res.appointmentsProcessed} pasien diperiksa, +${res.daysAdded} hari ditambahkan (${fmtIdr(res.totalAmountAdded)}).`);
               await loadBoard();
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-purple-700 px-3 py-1.5 font-semibold text-purple-800 hover:bg-purple-50"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl border border-purple-300 bg-purple-50/60 px-3 font-semibold text-purple-800 transition hover:bg-purple-100/70 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Tagihkan Sewa Kandang Hari Ini
+            <RefreshCw className="h-3.5 w-3.5" /> Tagih Sewa Hari Ini
           </button>
           <button
             type="button"
             onClick={() => setAddCageOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-1.5 font-semibold text-white hover:bg-teal-800"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl bg-teal-700 px-3 font-semibold text-white shadow-2xs transition hover:bg-teal-800"
           >
             <Plus className="h-3.5 w-3.5" /> Tambah Kandang
           </button>

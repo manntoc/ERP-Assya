@@ -7,6 +7,7 @@ use App\Domains\CAL\Services\OutboundMessagingService;
 use App\Domains\IAM\Services\AuditLogger;
 use App\Domains\INT\Services\AiReportFormatterService;
 use App\Domains\INT\Services\MediaStorageService;
+use App\Domains\INV\Services\StockGuardService;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -103,6 +104,7 @@ class InpatientCareController extends Controller
             'productId' => ['nullable', 'uuid'],
             'serviceId' => ['nullable', 'uuid'],
             'billableQty' => ['nullable', 'numeric', 'gt:0'],
+            'usageUnit' => ['nullable', 'string', 'max:20'],
             'intervalHours' => ['required', 'integer', 'min:1', 'max:48'],
             'totalDoses' => ['required', 'integer', 'min:1', 'max:30'],
             'startAt' => ['nullable', 'date'],
@@ -112,8 +114,17 @@ class InpatientCareController extends Controller
         $startAt = ! empty($validated['startAt']) ? Carbon::parse($validated['startAt']) : now();
         $interval = (int) $validated['intervalHours'];
         $totalDoses = (int) $validated['totalDoses'];
+        $effectiveQty = (float) ($validated['billableQty'] ?? 1);
 
-        DB::transaction(function () use ($ctx, $appt, $validated, $orderId, $startAt, $interval, $totalDoses) {
+        if (($validated['billableKind'] ?? null) === 'PRODUCT' && ! empty($validated['productId'])) {
+            $prd = DB::table('products')->where('id', $validated['productId'])->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+            $effectiveQty = StockGuardService::resolveQuantityInBaseUnit($effectiveQty, $validated['usageUnit'] ?? null, $prd->unit_name);
+            if ((bool) ($prd->check_stock_on_cart ?? true)) {
+                StockGuardService::assertAvailable($ctx['tenantId'], $appt->location_id, $prd->id, $effectiveQty * $totalDoses, $prd);
+            }
+        }
+
+        DB::transaction(function () use ($ctx, $appt, $validated, $orderId, $startAt, $interval, $totalDoses, $effectiveQty) {
             DB::table('inpatient_standing_orders')->insert([
                 'id' => $orderId,
                 'tenant_id' => $ctx['tenantId'],
@@ -125,7 +136,7 @@ class InpatientCareController extends Controller
                 'billable_kind' => $validated['billableKind'] ?? null,
                 'product_id' => ($validated['billableKind'] ?? null) === 'PRODUCT' ? ($validated['productId'] ?? null) : null,
                 'service_id' => ($validated['billableKind'] ?? null) === 'SERVICE' ? ($validated['serviceId'] ?? null) : null,
-                'billable_qty' => $validated['billableQty'] ?? 1,
+                'billable_qty' => $effectiveQty,
                 'interval_hours' => $interval,
                 'total_doses' => $totalDoses,
                 'start_at' => $startAt,
@@ -150,7 +161,7 @@ class InpatientCareController extends Controller
                     'billable_kind' => $validated['billableKind'] ?? null,
                     'product_id' => ($validated['billableKind'] ?? null) === 'PRODUCT' ? ($validated['productId'] ?? null) : null,
                     'service_id' => ($validated['billableKind'] ?? null) === 'SERVICE' ? ($validated['serviceId'] ?? null) : null,
-                    'billable_qty' => $validated['billableQty'] ?? 1,
+                    'billable_qty' => $effectiveQty,
                     'auto_bill_on_done' => true,
                     'task_status' => 'PENDING',
                     'created_by' => $ctx['userId'],

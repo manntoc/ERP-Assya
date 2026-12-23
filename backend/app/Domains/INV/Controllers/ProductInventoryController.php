@@ -3,6 +3,7 @@
 namespace App\Domains\INV\Controllers;
 
 use App\Domains\IAM\Services\AuditLogger;
+use App\Domains\INV\Services\StockGuardService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -749,6 +750,7 @@ class ProductInventoryController extends Controller
             'locationId' => ['required', 'uuid'],
             'targetLocationId' => ['required_if:mode,TRANSFER', 'nullable', 'uuid', 'different:locationId'],
             'qtyDelta' => ['required', 'numeric'],
+            'usageUnit' => ['nullable', 'string', 'max:20'],
             'batchNumber' => ['nullable', 'string', 'max:80'],
             'expiryDate' => ['nullable', 'date'],
             'unitCost' => ['nullable', 'numeric', 'min:0'],
@@ -759,18 +761,23 @@ class ProductInventoryController extends Controller
             return response()->json(['success' => false, 'error' => ['code' => 'INVALID_QTY', 'message' => 'Jumlah penyesuaian tidak boleh nol']], 422);
         }
 
+        $rawDelta = (float) $validated['qtyDelta'];
+        $convertedAbs = StockGuardService::resolveQuantityInBaseUnit(abs($rawDelta), $validated['usageUnit'] ?? null, $product->unit_name);
+        $effectiveDelta = $rawDelta < 0 ? -$convertedAbs : $convertedAbs;
+
         $settings = DB::table('product_settings')->where('tenant_id', $ctx['tenantId'])->first();
         $allowNegative = (bool) ($settings->allow_negative_stock ?? false);
 
-        DB::transaction(function () use ($ctx, $product, $validated, $allowNegative, $request) {
+        DB::transaction(function () use ($ctx, $product, $validated, $allowNegative, $effectiveDelta, $request) {
             if ($validated['mode'] === 'ADJUST') {
-                $delta = (float) $validated['qtyDelta'];
+                $delta = $effectiveDelta;
                 $stockRow = DB::table('product_location_stocks')->where('location_id', $validated['locationId'])->where('product_id', $product->id)->first();
                 $currentQty = (float) ($stockRow->qty_on_hand ?? 0);
-                $newQty = $currentQty + $delta;
-                if (! $allowNegative && $newQty < 0) {
+                $newQty = round($currentQty + $delta, 4);
+                if (! $allowNegative && $newQty < -0.00001) {
                     abort(422, 'Stok lokasi tidak mencukupi untuk pengurangan');
                 }
+                $newQty = max(0.0, $newQty);
 
                 $batchId = null;
                 if ($delta > 0) {
@@ -800,13 +807,13 @@ class ProductInventoryController extends Controller
 
                 AuditLogger::record($ctx['tenantId'], $ctx['userId'], 'INV', 'products', $product->id, 'STOCK_ADJUSTED', ['qtyOnHand' => $currentQty], ['qtyOnHand' => $newQty, 'delta' => $delta], $request);
             } else {
-                $qty = abs((float) $validated['qtyDelta']);
+                $qty = abs($effectiveDelta);
                 $srcRow = DB::table('product_location_stocks')->where('location_id', $validated['locationId'])->where('product_id', $product->id)->first();
                 $srcQty = (float) ($srcRow->qty_on_hand ?? 0);
-                if (! $allowNegative && $srcQty < $qty) {
+                if (! $allowNegative && $srcQty + 0.00005 < $qty) {
                     abort(422, 'Stok lokasi asal tidak mencukupi untuk transfer');
                 }
-                $newSrcQty = $srcQty - $qty;
+                $newSrcQty = max(0.0, round($srcQty - $qty, 4));
                 $deductedBatchId = $this->deductBatchFefo($ctx['tenantId'], $validated['locationId'], $product->id, $qty);
                 $this->upsertLocationStock($ctx['tenantId'], $validated['locationId'], $product->id, $srcRow, $newSrcQty);
 
@@ -2145,14 +2152,19 @@ class ProductInventoryController extends Controller
             'prescriberStaffId' => ['required', 'uuid'],
             'productId' => ['required', 'uuid'],
             'quantity' => ['required', 'numeric', 'gt:0'],
+            'usageUnit' => ['nullable', 'string', 'max:20'],
             'dosageInstruction' => ['required', 'string'],
         ]);
 
         $id = (string) Str::uuid();
         $rxNo = 'RX-' . now()->format('Y') . '-' . strtoupper(Str::random(5));
-        $product = DB::table('products')->where('id', $validated['productId'])->firstOrFail();
+        $product = DB::table('products')->where('id', $validated['productId'])->where('tenant_id', $ctx['tenantId'])->whereNull('deleted_at')->firstOrFail();
+        $effectiveQty = StockGuardService::resolveQuantityInBaseUnit((float) $validated['quantity'], $validated['usageUnit'] ?? null, $product->unit_name);
+        if ((bool) ($product->check_stock_on_cart ?? true)) {
+            StockGuardService::assertAvailable($ctx['tenantId'], $validated['locationId'], $product->id, $effectiveQty, $product);
+        }
 
-        DB::transaction(function () use ($ctx, $validated, $id, $rxNo, $product) {
+        DB::transaction(function () use ($ctx, $validated, $id, $rxNo, $product, $effectiveQty) {
             DB::table('prescription_records')->insert([
                 'id' => $id,
                 'tenant_id' => $ctx['tenantId'],
@@ -2170,7 +2182,7 @@ class ProductInventoryController extends Controller
                 'tenant_id' => $ctx['tenantId'],
                 'prescription_id' => $id,
                 'product_id' => $product->id,
-                'quantity' => $validated['quantity'],
+                'quantity' => $effectiveQty,
                 'dosage_instruction' => $validated['dosageInstruction'],
                 'is_psychotropic' => (bool) $product->is_psychotropic,
             ]);
@@ -2190,29 +2202,24 @@ class ProductInventoryController extends Controller
             $items = DB::table('prescription_items')->where('prescription_id', $rx->id)->get();
 
             foreach ($items as $it) {
-                $batchId = $this->deductBatchFefo($ctx['tenantId'], $rx->location_id, $it->product_id, (float) $it->quantity);
-                if ($batchId) {
-                    DB::table('prescription_items')->where('id', $it->id)->update(['batch_id' => $batchId]);
-                }
-
-                $stockRow = DB::table('product_location_stocks')->where('location_id', $rx->location_id)->where('product_id', $it->product_id)->first();
-                if ($stockRow) {
-                    $newQty = max(0, (float) $stockRow->qty_on_hand - (float) $it->quantity);
-                    $this->upsertLocationStock($ctx['tenantId'], $rx->location_id, $it->product_id, $stockRow, $newQty);
-                    DB::table('stock_ledger_entries')->insert([
-                        'id' => (string) Str::uuid(),
-                        'tenant_id' => $ctx['tenantId'],
-                        'location_id' => $rx->location_id,
-                        'product_id' => $it->product_id,
-                        'batch_id' => $batchId,
-                        'movement_type' => 'SALE',
-                        'qty_delta' => -$it->quantity,
-                        'qty_after' => $newQty,
-                        'reference_type' => 'PRESCRIPTION',
-                        'reference_id' => $rx->id,
-                        'created_by' => $ctx['userId'],
-                        'created_at' => now(),
-                    ]);
+                $prd = DB::table('products')->where('id', $it->product_id)->where('tenant_id', $ctx['tenantId'])->first();
+                if ($prd && (bool) $prd->track_inventory) {
+                    StockGuardService::assertAvailable($ctx['tenantId'], $rx->location_id, $prd->id, (float) $it->quantity, $prd);
+                    $batchId = StockGuardService::deductFefoAndLedger(
+                        $ctx['tenantId'],
+                        $rx->location_id,
+                        $prd->id,
+                        (float) $it->quantity,
+                        'SALE',
+                        'PRESCRIPTION',
+                        $rx->id,
+                        $ctx['userId'],
+                        "Penyerahan resep {$rx->rx_number}",
+                        (float) ($prd->cost_price ?? 0)
+                    );
+                    if ($batchId) {
+                        DB::table('prescription_items')->where('id', $it->id)->update(['batch_id' => $batchId]);
+                    }
                 }
             }
 

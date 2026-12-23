@@ -3,6 +3,7 @@
 namespace App\Domains\CAL\Services;
 
 use App\Domains\INV\Controllers\ProductInventoryController;
+use App\Domains\INV\Services\StockGuardService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -175,7 +176,7 @@ class InpatientBillingService
             return null;
         }
 
-        $qty = max(0.01, (float) ($log->billable_qty ?? 1));
+        $qty = max(0.0001, (float) ($log->billable_qty ?? 1));
         $cartItemId = null;
 
         DB::transaction(function () use ($tenantId, $appt, $log, $qty, $actorUserId, &$cartItemId) {
@@ -208,55 +209,19 @@ class InpatientBillingService
                 $stockDeducted = false;
 
                 if ((bool) $prd->track_inventory) {
-                    $batch = DB::table('product_batches')
-                        ->where('tenant_id', $tenantId)
-                        ->where('location_id', $appt->location_id)
-                        ->where('product_id', $prd->id)
-                        ->where('qty_remaining', '>', 0)
-                        ->orderBy('expiry_date')
-                        ->first();
-
-                    if ($batch) {
-                        $newRem = max(0, (float) $batch->qty_remaining - $qty);
-                        DB::table('product_batches')->where('id', $batch->id)->update(['qty_remaining' => $newRem]);
-                    }
-
-                    $stockRow = DB::table('product_location_stocks')
-                        ->where('location_id', $appt->location_id)
-                        ->where('product_id', $prd->id)
-                        ->first();
-
-                    $currentQty = (float) ($stockRow->qty_on_hand ?? 0);
-                    $newQty = $currentQty - $qty;
-
-                    DB::table('product_location_stocks')->updateOrInsert(
-                        ['location_id' => $appt->location_id, 'product_id' => $prd->id],
-                        [
-                            'id' => $stockRow->id ?? (string) Str::uuid(),
-                            'tenant_id' => $tenantId,
-                            'qty_on_hand' => $newQty,
-                            'qty_reserved' => $stockRow->qty_reserved ?? 0,
-                            'version' => ($stockRow->version ?? 0) + 1,
-                            'updated_at' => now(),
-                        ]
+                    StockGuardService::assertAvailable($tenantId, $appt->location_id, $prd->id, $qty, $prd);
+                    StockGuardService::deductFefoAndLedger(
+                        $tenantId,
+                        $appt->location_id,
+                        $prd->id,
+                        $qty,
+                        'INPATIENT_CARE',
+                        'INPATIENT_LOG',
+                        $freshLog->id,
+                        $actorUserId,
+                        "Rawat Inap: {$freshLog->instruction}",
+                        (float) ($prd->cost_price ?? 0)
                     );
-
-                    DB::table('stock_ledger_entries')->insert([
-                        'id' => (string) Str::uuid(),
-                        'tenant_id' => $tenantId,
-                        'location_id' => $appt->location_id,
-                        'product_id' => $prd->id,
-                        'batch_id' => $batch?->id,
-                        'movement_type' => 'INPATIENT_CARE',
-                        'qty_delta' => -$qty,
-                        'qty_after' => $newQty,
-                        'unit_cost' => (float) ($prd->cost_price ?? 0),
-                        'reference_type' => 'INPATIENT_LOG',
-                        'reference_id' => $freshLog->id,
-                        'notes' => "Rawat Inap: {$freshLog->instruction}",
-                        'created_by' => $actorUserId,
-                        'created_at' => now(),
-                    ]);
 
                     $stockDeducted = true;
                 }
