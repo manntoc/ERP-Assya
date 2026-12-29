@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, FileText, Film, SwitchCamera, Upload, X } from 'lucide-react';
+import { compressImageFile } from '../utils/imageCompress';
 
 export interface DailyReportMediaItem {
   url: string;
@@ -30,6 +31,7 @@ export const CameraMultiMediaPicker: React.FC<CameraMultiMediaPickerProps> = ({
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [captureFlash, setCaptureFlash] = useState<string | null>(null);
+  const [compressing, setCompressing] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -99,7 +101,7 @@ export const CameraMultiMediaPicker: React.FC<CameraMultiMediaPickerProps> = ({
     }
   };
 
-  const appendFiles = (incoming: File[]) => {
+  const appendFiles = async (incoming: File[]) => {
     if (incoming.length === 0) return;
     const room = Math.max(0, maxFiles - files.length);
     if (room === 0) {
@@ -107,7 +109,15 @@ export const CameraMultiMediaPicker: React.FC<CameraMultiMediaPickerProps> = ({
       return;
     }
     setCameraError(null);
-    onChange([...files, ...incoming.slice(0, room)]);
+    const slice = incoming.slice(0, room);
+    const hasCompressibleImg = slice.some((f) => f.type.startsWith('image/') && f.size > 250 * 1024);
+    if (hasCompressibleImg) setCompressing(true);
+    try {
+      const processed = await Promise.all(slice.map((f) => compressImageFile(f)));
+      onChange([...files, ...processed]);
+    } finally {
+      setCompressing(false);
+    }
   };
 
   const capturePhoto = () => {
@@ -124,12 +134,12 @@ export const CameraMultiMediaPicker: React.FC<CameraMultiMediaPickerProps> = ({
         if (!blob) return;
         const shotNum = files.length + 1;
         const file = new File([blob], `foto-pasien-${Date.now()}-${shotNum}.jpg`, { type: 'image/jpeg' });
-        appendFiles([file]);
+        void appendFiles([file]);
         setCaptureFlash(`Foto #${shotNum} ditambahkan`);
         window.setTimeout(() => setCaptureFlash(null), 1500);
       },
       'image/jpeg',
-      0.88,
+      0.85,
     );
   };
 
@@ -171,12 +181,12 @@ export const CameraMultiMediaPicker: React.FC<CameraMultiMediaPickerProps> = ({
 
         <button
           type="button"
-          disabled={disabled || files.length >= maxFiles}
+          disabled={disabled || compressing || files.length >= maxFiles}
           onClick={() => multiInputRef.current?.click()}
           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           title="Pilih banyak foto, video, atau PDF sekaligus"
         >
-          <Upload className="h-3.5 w-3.5" /> Upload Multi File
+          <Upload className="h-3.5 w-3.5" /> {compressing ? 'Mengompresi...' : 'Upload Multi File'}
         </button>
 
         <input
@@ -186,7 +196,7 @@ export const CameraMultiMediaPicker: React.FC<CameraMultiMediaPickerProps> = ({
           capture="environment"
           className="hidden"
           onChange={(e) => {
-            appendFiles(Array.from(e.target.files ?? []));
+            void appendFiles(Array.from(e.target.files ?? []));
             e.target.value = '';
           }}
         />
@@ -197,7 +207,7 @@ export const CameraMultiMediaPicker: React.FC<CameraMultiMediaPickerProps> = ({
           accept="image/*,video/mp4,video/quicktime,video/webm,application/pdf"
           className="hidden"
           onChange={(e) => {
-            appendFiles(Array.from(e.target.files ?? []));
+            void appendFiles(Array.from(e.target.files ?? []));
             e.target.value = '';
           }}
         />

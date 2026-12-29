@@ -62,6 +62,15 @@ class JwtAuthenticate
             ? DB::table('staff_locations')->where('staff_id', $staff->id)->pluck('location_id')->all()
             : [];
 
+        $groupNames = DB::table('user_security_groups as usg')
+            ->join('security_groups as sg', 'sg.id', '=', 'usg.security_group_id')
+            ->where('usg.user_id', $user->id)
+            ->where('sg.status', 'ACTIVE')
+            ->whereNull('sg.deleted_at')
+            ->pluck('sg.name')
+            ->values()
+            ->all();
+
         $permissions = DB::table('user_security_groups as usg')
             ->join('security_groups as sg', 'sg.id', '=', 'usg.security_group_id')
             ->join('security_group_permissions as sgp', 'sgp.security_group_id', '=', 'sg.id')
@@ -75,12 +84,19 @@ class JwtAuthenticate
             ->values()
             ->all();
 
+        $isParamedic = ! $user->is_tenant_owner && (
+            collect($groupNames)->contains(fn (string $n) => stripos($n, 'paramed') !== false || stripos($n, 'nurse') !== false || stripos($n, 'perawat') !== false)
+            || ($staff && stripos((string) $staff->job_title, 'paramed') !== false)
+        );
+
         $policy = DB::table('access_control_policies')->where('tenant_id', $user->tenant_id)->first();
 
         $request->attributes->set('authContext', [
             'userId' => $user->id,
             'tenantId' => $user->tenant_id,
             'isTenantOwner' => (bool) $user->is_tenant_owner,
+            'isParamedic' => $isParamedic,
+            'securityGroups' => $groupNames,
             'staffId' => $staff?->id,
             'staffName' => $staff ? trim("{$staff->first_name} {$staff->last_name}") : $user->username,
             'roleLabel' => $staff?->job_title ?? ($user->is_tenant_owner ? 'Owner' : 'Staff'),

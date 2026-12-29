@@ -18,12 +18,12 @@ class AssyaErpWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function loginAs(string $identifier): string
+    private function loginAs(string $identifier, string $password = 'AssyaDemo!2026'): string
     {
         $res = $this->postJson('/api/v1/auth/login', [
             'tenantCode' => 'assya-clinic',
             'identifier' => $identifier,
-            'password' => 'AssyaDemo!2026',
+            'password' => $password,
         ]);
         $res->assertOk();
         return $res->json('data.accessToken');
@@ -3262,5 +3262,91 @@ class AssyaErpWorkflowTest extends TestCase
             'customerId' => $custId,
             'items' => [['itemKind' => 'PRODUCT', 'itemRefId' => $literProdId, 'quantity' => 800, 'usageUnit' => 'ml']],
         ])->assertStatus(422)->assertJsonPath('error.code', 'INSUFFICIENT_STOCK');
+    }
+
+    public function test_paramedis_security_group_isolation_and_pwa_clinical_workflows(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $ownerHeaders = ['Authorization' => "Bearer {$ownerToken}"];
+
+        $locId = DB::table('locations')->where('code', 'KLN-JKT01')->value('id');
+        $paramedisGroupId = DB::table('security_groups')->where('name', 'Paramedis')->value('id');
+        $this->assertNotEmpty($paramedisGroupId);
+
+        // Owner creates a Paramedis staff + account linked to Paramedis security group
+        $staffRes = $this->withHeaders($ownerHeaders)->postJson('/api/v1/staff', [
+            'defaultLocationId' => $locId,
+            'firstName' => 'Siti',
+            'lastName' => 'Paramedis',
+            'jobTitle' => 'Paramedis',
+            'assignedLocationIds' => [$locId],
+        ])->assertStatus(201);
+        $nurseStaffId = $staffRes->json('data.id');
+
+        $this->withHeaders($ownerHeaders)->postJson("/api/v1/staff/{$nurseStaffId}/account", [
+            'username' => 'siti.paramedis',
+            'email' => 'paramedis@assya.id',
+            'password' => 'Paramedis!2026',
+            'securityGroupId' => $paramedisGroupId,
+        ])->assertStatus(201);
+
+        $nurseToken = $this->loginAs('paramedis@assya.id', 'Paramedis!2026');
+        $nurseHeaders = ['Authorization' => "Bearer {$nurseToken}"];
+
+        // 1. Session identifies Paramedic role cleanly
+        $this->withHeaders($nurseHeaders)->getJson('/api/v1/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.isParamedic', true)
+            ->assertJsonPath('data.isTenantOwner', false);
+
+        // 2. Finance POS, Dashboard Revenue, Reports, and Staff Management are strictly forbidden (403)
+        $this->withHeaders($nurseHeaders)->getJson('/api/v1/sales-invoices')->assertStatus(403);
+        $this->withHeaders($nurseHeaders)->getJson('/api/v1/dashboard/overview')->assertStatus(403);
+        $this->withHeaders($nurseHeaders)->getJson('/api/v1/reports/catalog')->assertStatus(403);
+        $this->withHeaders($nurseHeaders)->postJson('/api/v1/staff', ['firstName' => 'Illegal', 'lastName' => 'User', 'jobTitle' => 'Admin'])->assertStatus(403);
+
+        // 3. Paramedis can read ward board, nurse station MAR, record vitals, nursing log, daily report & SBAR
+        $custId = DB::table('customers')->value('id');
+        $subId = DB::table('customer_sub_accounts')->value('id');
+        $svcId = DB::table('services')->value('id');
+        $vetId = DB::table('staff_profiles')->where('first_name', 'Dr. Rina')->value('id');
+
+        $apptId = $this->withHeaders($ownerHeaders)->postJson('/api/v1/appointments', [
+            'locationId' => $locId,
+            'customerId' => $custId,
+            'subAccountId' => $subId,
+            'serviceId' => $svcId,
+            'staffId' => $vetId,
+            'startAt' => now()->addDays(7)->setTime(10, 0)->toIso8601String(),
+            'endAt' => now()->addDays(7)->setTime(10, 30)->toIso8601String(),
+            'queueStage' => 'ARRIVED',
+        ])->assertStatus(201)->json('data.id');
+
+        $this->withHeaders($ownerHeaders)->postJson("/api/v1/patient-queue/{$apptId}/transition", [
+            'action' => 'ADMIT_INPATIENT',
+            'inpatientDiagnosis' => 'Observasi rawat inap paramedis',
+        ])->assertOk()->assertJsonPath('data.queueStage', 'INPATIENT');
+
+        $this->withHeaders($nurseHeaders)->getJson('/api/v1/inpatient/ward-board')->assertOk();
+        $this->withHeaders($nurseHeaders)->getJson('/api/v1/inpatient/nurse-station')->assertOk();
+
+        $this->withHeaders($nurseHeaders)->postJson("/api/v1/appointments/{$apptId}/vitals", [
+            'temperatureC' => 38.4,
+            'weightKg' => 4.2,
+            'behavior' => 'Aktif',
+        ])->assertStatus(201);
+
+        $this->withHeaders($nurseHeaders)->postJson("/api/v1/appointments/{$apptId}/inpatient-logs", [
+            'category' => 'NURSING',
+            'instruction' => 'Pembersihan kandang pagi',
+            'taskStatus' => 'DONE',
+        ])->assertStatus(201);
+
+        $this->withHeaders($nurseHeaders)->postJson("/api/v1/appointments/{$apptId}/shift-handovers", [
+            'shiftName' => 'PAGI',
+            'situation' => 'Pasien makan lahap',
+            'recommendation' => 'Pantau suhu sore hari',
+        ])->assertStatus(201);
     }
 }

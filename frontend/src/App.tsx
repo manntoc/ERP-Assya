@@ -36,6 +36,7 @@ const FinancePosView = lazy(() => import('./modules/FinancePosView').then((m) =>
 const IntegrationsView = lazy(() => import('./modules/IntegrationsView').then((m) => ({ default: m.IntegrationsView })));
 const LocationsView = lazy(() => import('./modules/LocationsView').then((m) => ({ default: m.LocationsView })));
 const MessageHubView = lazy(() => import('./modules/MessageHubView').then((m) => ({ default: m.MessageHubView })));
+const ParamedicPwaView = lazy(() => import('./modules/ParamedicPwaView').then((m) => ({ default: m.ParamedicPwaView })));
 const ProductsView = lazy(() => import('./modules/ProductsView').then((m) => ({ default: m.ProductsView })));
 const PublicBookingView = lazy(() => import('./modules/PublicBookingView').then((m) => ({ default: m.PublicBookingView })));
 const PublicOwnerPortalView = lazy(() => import('./modules/PublicOwnerPortalView').then((m) => ({ default: m.PublicOwnerPortalView })));
@@ -386,23 +387,33 @@ export function App() {
 
   const syncFromApi = async (locId?: string) => {
     try {
-      const [me, locs, dash, custs, svcs, stfs, prods, appts, invs, branding, notifRes] = await Promise.all([
+      const [me, locs, branding] = await Promise.all([
         api.getMe(),
         api.getLocations(),
-        api.getDashboardOverview(locId),
-        api.getCustomers(),
-        api.getServices(),
-        api.getStaff(),
-        api.getProducts(locId),
-        api.getAppointments(locId),
-        api.getSalesInvoices(locId),
         api.getClinicBranding().catch(() => DEFAULT_BRANDING),
-        api.get<{ unreadCount: number; items: Array<{ id: string; title: string; body: string; linkPath: string | null; isRead: boolean; createdAt: string }> }>('/notifications').catch(() => ({ unreadCount: 0, items: [] })),
       ]);
       setSession(me);
       setLocations(locs);
       const targetLoc = locId ?? locs[0]?.id ?? activeLocationId;
       setActiveLocationId(targetLoc);
+      setClinicBranding(branding);
+
+      if (me.isParamedic) {
+        setLiveConnected(true);
+        setHashRoute('/Paramedis');
+        return;
+      }
+
+      const [dash, custs, svcs, stfs, prods, appts, invs, notifRes] = await Promise.all([
+        api.getDashboardOverview(locId).catch(() => DEMO_DASHBOARD),
+        api.getCustomers().catch(() => []),
+        api.getServices().catch(() => []),
+        api.getStaff().catch(() => []),
+        api.getProducts(locId).catch(() => []),
+        api.getAppointments(locId).catch(() => []),
+        api.getSalesInvoices(locId).catch(() => []),
+        api.get<{ unreadCount: number; items: Array<{ id: string; title: string; body: string; linkPath: string | null; isRead: boolean; createdAt: string }> }>('/notifications').catch(() => ({ unreadCount: 0, items: [] })),
+      ]);
       setDashboard(dash);
       setCustomers(custs);
       setServices(svcs);
@@ -410,12 +421,11 @@ export function App() {
       setProducts(prods);
       setAppointments(appts);
       setInvoices(invs);
-      setClinicBranding(branding);
       prevUnreadRef.current = notifRes.unreadCount;
       setUnreadNotifs(notifRes.unreadCount);
       setNotifItems(notifRes.items);
       if (targetLoc) {
-        const q = await api.getQueueBoard(targetLoc);
+        const q = await api.getQueueBoard(targetLoc).catch(() => []);
         setQueueTokens(q);
       }
       setLiveConnected(true);
@@ -449,11 +459,11 @@ export function App() {
     };
   }, []);
 
-  useRealtimePoll(() => refreshNotifications(), 15000, liveConnected);
-  useRealtimePoll(() => syncModuleSlice(activeNav, activeLocationId), 12000, liveConnected && activeNav !== 'queue');
+  useRealtimePoll(() => refreshNotifications(), 15000, liveConnected && !session?.isParamedic && routeState.subSection !== 'PARAMEDIC_PWA');
+  useRealtimePoll(() => syncModuleSlice(activeNav, activeLocationId), 12000, liveConnected && !session?.isParamedic && routeState.subSection !== 'PARAMEDIC_PWA' && activeNav !== 'queue');
 
   useEffect(() => {
-    if (!liveConnected) return;
+    if (!liveConnected || session?.isParamedic || routeState.subSection === 'PARAMEDIC_PWA') return;
     void syncModuleSlice(activeNav, activeLocationId);
   }, [activeNav]);
 
@@ -756,6 +766,35 @@ export function App() {
     );
   }
 
+  if (routeState.subSection === 'PARAMEDIC_PWA' || (liveConnected && session?.isParamedic)) {
+    return (
+      <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Assya Paramedis PWA...</div>}>
+        <ParamedicPwaView
+          liveConnected={liveConnected}
+          session={session}
+          locations={locations}
+          activeLocationId={activeLocationId}
+          clinicBranding={clinicBranding}
+          onChangeLocation={(locId) => setActiveLocationId(locId)}
+          onLoginSuccess={() => syncFromApi()}
+          onLogout={async () => {
+            api.logout();
+            setSession(null);
+            setLiveConnected(false);
+          }}
+          onOpenFullErp={
+            session?.isParamedic
+              ? undefined
+              : () => {
+                  setActiveNav('dashboard');
+                  setHashRoute('/Home');
+                }
+          }
+        />
+      </Suspense>
+    );
+  }
+
   if (import.meta.env.PROD && !liveConnected) {
     return (
       <div className="flex min-h-screen items-center justify-center p-4" style={{ backgroundColor: 'var(--bg-canvas)' }}>
@@ -1014,6 +1053,19 @@ export function App() {
             </div>
           </div>
           <nav className="space-y-5">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                setHashRoute('/Paramedis');
+              }}
+              className="flex w-full items-center justify-between rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-left text-xs font-bold text-teal-800 transition hover:bg-teal-100/70"
+            >
+              <span className="flex items-center gap-2">
+                <Activity className="h-4 w-4" /> Mode Paramedis (PWA)
+              </span>
+              <span className="rounded bg-teal-700 px-1.5 py-0.5 text-[10px] text-white">Mobile</span>
+            </button>
             {NAV_GROUPS.map((grp) => (
               <div key={grp.groupLabel}>
                 <div className="mb-1.5 px-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">{grp.groupLabel}</div>

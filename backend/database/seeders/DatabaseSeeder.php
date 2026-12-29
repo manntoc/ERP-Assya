@@ -184,6 +184,37 @@ class DatabaseSeeder extends Seeder
             'assigned_at' => $now,
         ]);
 
+        $paramedisGroupId = (string) Str::uuid();
+        DB::table('security_groups')->insert([
+            'id' => $paramedisGroupId,
+            'tenant_id' => $tenantId,
+            'name' => 'Paramedis',
+            'description' => 'Paramedis / Perawat Rawat Inap (PWA Mobile: MAR, Kandang, Vital, SBAR, Laporan Pemilik)',
+            'is_system_group' => true,
+            'status' => 'ACTIVE',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        foreach ([
+            ['CAL', 'appointment', 'READ', 'LOCATION'],
+            ['CAL', 'appointment', 'UPDATE', 'LOCATION'],
+            ['LOC', 'queue', 'READ', 'LOCATION'],
+            ['CRM', 'customer', 'READ', 'ALL'],
+            ['SVC', 'clinical_note', 'CREATE', 'ALL'],
+        ] as [$mod, $res, $act, $scope]) {
+            DB::table('security_group_permissions')->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $tenantId,
+                'security_group_id' => $paramedisGroupId,
+                'module_key' => $mod,
+                'resource_key' => $res,
+                'action' => $act,
+                'scope' => $scope,
+                'created_at' => $now,
+            ]);
+        }
+
         DB::table('staff_profiles')->insert([
             [
                 'id' => $ownerStaffId,

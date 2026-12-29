@@ -16,6 +16,9 @@ export type NavModuleKey =
 export interface SessionContext {
   userId: string;
   tenantId: string;
+  isTenantOwner?: boolean;
+  isParamedic?: boolean;
+  securityGroups?: string[];
   staffId: string | null;
   staffName: string;
   roleLabel: string;

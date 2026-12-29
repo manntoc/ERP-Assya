@@ -1,0 +1,26 @@
+{
+  "name": "Assya Paramedis — Rawat Inap & Klinik",
+  "short_name": "Assya Paramedis",
+  "description": "Aplikasi mobile PWA khusus paramedis & perawat bangsal AssyaVetClinic: jadwal MAR, pemantauan kandang, tanda vital, laporan harian foto/video, dan operan shift SBAR.",
+  "start_url": "/#/Paramedis",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0F766E",
+  "background_color": "#F8FAFC",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
