@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, KeyRound, MapPin, PawPrint, Plus, Stethoscope, Trash2, User, UserCheck } from 'lucide-react';
+import { PageLoadingSpinner } from '../components/LoadingIndicators';
 import { emitRealtimeMutation } from '../utils/realtimeSync';
 
 interface PublicBookingViewProps {
@@ -195,13 +196,7 @@ export const PublicBookingView: React.FC<PublicBookingViewProps> = ({ slug }) =>
   };
 
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center p-6" style={{ backgroundColor: 'var(--bg-canvas)' }}>
-        <div className="rounded-2xl border bg-white px-6 py-4 text-sm font-semibold text-slate-600 shadow-sm">
-          Memuat Portal Booking Klinik...
-        </div>
-      </div>
-    );
+    return <PageLoadingSpinner label="Memuat Portal Booking Klinik..." />;
   }
 
   if (loadError || !meta) {

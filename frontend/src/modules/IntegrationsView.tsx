@@ -52,6 +52,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
   const [shClientId, setShClientId] = useState('');
   const [shClientSecret, setShClientSecret] = useState('');
   const [shNotice, setShNotice] = useState<string | null>(null);
+  const [shSyncing, setShSyncing] = useState(false);
   const [showSatusehat, setShowSatusehat] = useState(false);
 
   const [storageCfg, setStorageCfg] = useState<MediaStorageConfigState>({
@@ -125,16 +126,19 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
   const handleSatusehatSync = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetId = shSubAccountId || allSubAccounts[0]?.id;
-    if (!targetId || !liveConnected) return;
+    if (!targetId || !liveConnected || shSyncing) return;
     setShNotice(null);
+    setShSyncing(true);
     try {
       const res = await api.post<{ ihsResourceId: string; mode?: string }>('/integrations/satusehat/sync', { subAccountId: targetId, resourceType: shResourceType });
       setShNotice(`Sync berhasil (${res.mode || 'LIVE'}): ${res.ihsResourceId}`);
+      await loadAll();
+      if (onRefresh) await onRefresh();
     } catch (err) {
       setShNotice(err instanceof Error ? err.message : 'Sync SATUSEHAT gagal');
+    } finally {
+      setShSyncing(false);
     }
-    await loadAll();
-    if (onRefresh) await onRefresh();
   };
 
   const handleSaveSatusehatConfig = async (e: React.FormEvent) => {
@@ -507,7 +511,9 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ locations, c
               <select value={shResourceType} onChange={(e) => setShResourceType(e.target.value as 'PATIENT' | 'PRACTITIONER' | 'ENCOUNTER' | 'CONDITION')} className="rounded-lg border px-2.5 py-1.5">
                 <option value="PATIENT">PATIENT</option><option value="ENCOUNTER">ENCOUNTER</option><option value="CONDITION">CONDITION</option><option value="PRACTITIONER">PRACTITIONER</option>
               </select>
-              <button type="submit" className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 font-semibold text-white"><RefreshCw className="h-3.5 w-3.5" /> Sync</button>
+              <button type="submit" disabled={shSyncing} className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">
+                <RefreshCw className={`h-3.5 w-3.5 ${shSyncing ? 'animate-spin' : ''}`} /> {shSyncing ? 'Sync...' : 'Sync'}
+              </button>
             </form>
             {shLogs.length > 0 && <div className="text-[11px] text-slate-500">Log terakhir: {shLogs[0].resource_type} • {shLogs[0].ihs_resource_id || '-'} ({shLogs[0].status})</div>}
           </div>

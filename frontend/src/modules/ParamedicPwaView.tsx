@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -6,10 +6,12 @@ import {
   BedDouble,
   Camera,
   CheckCircle2,
+  ChevronRight,
   ClipboardList,
   Clock,
   Download,
   HeartPulse,
+  Loader2,
   LogIn,
   LogOut,
   Monitor,
@@ -18,6 +20,7 @@ import {
   ShieldCheck,
   SkipForward,
   Sparkles,
+  Syringe,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -25,9 +28,11 @@ import type { ClinicBranding, LocationItem, SessionContext } from '../types/erp'
 import { api } from '../services/api';
 import { CameraMultiMediaPicker, DailyReportMediaGallery, type DailyReportMediaItem } from '../components/CameraMultiMediaPicker';
 import { DailyReportFormattedBody, type DailyReportFormattedSection } from '../components/DailyReportFormattedBody';
+import { PageLoadingSpinner } from '../components/LoadingIndicators';
 import { useRealtimePoll } from '../utils/realtimeSync';
 
 type PwaTab = 'mar' | 'cages' | 'report' | 'sbar';
+type SheetSubTab = 'mar' | 'vitals' | 'cage';
 
 interface NurseTask {
   id: string;
@@ -180,11 +185,56 @@ const ZONE_OPTIONS = [
   { key: 'BOARDING', label: 'Boarding' },
 ] as const;
 
+const ZONE_LABELS: Record<string, string> = {
+  GENERAL: 'Umum / Bedah',
+  ICU: 'ICU / Oksigen',
+  ISOLATION: 'Isolasi',
+  BOARDING: 'Boarding',
+};
+
 const ZONE_BADGES: Record<string, string> = {
   GENERAL: 'bg-teal-100 text-teal-900',
   ICU: 'bg-indigo-100 text-indigo-900',
   ISOLATION: 'bg-rose-100 text-rose-900',
   BOARDING: 'bg-sky-100 text-sky-900',
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  MEDICATION: 'Obat / Injeksi',
+  FLUID_THERAPY: 'Terapi Infus',
+  FEEDING: 'Pakan / Nutrisi',
+  VITALS: 'Cek Vital',
+  NURSING: 'Perawatan Kandang',
+};
+
+const InstallGuideModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 backdrop-blur-[1px] sm:items-center">
+      <div className="w-full max-w-sm rounded-3xl bg-white p-5 space-y-3.5 text-xs shadow-2xl">
+        <div className="mx-auto h-1 w-10 rounded-full bg-slate-200 sm:hidden" />
+        <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+          <h3 className="text-sm font-bold text-slate-900">Pasang Assya Paramedis di HP</h3>
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="space-y-2.5 text-slate-700">
+          <div className="rounded-2xl border border-slate-100 bg-slate-50 p-3">
+            <div className="font-bold text-teal-800">Android (Chrome / Brave)</div>
+            <p className="mt-1 leading-relaxed">Ketuk menu titik tiga (⋮) di pojok kanan atas browser → pilih <strong>Tambahkan ke Layar utama / Install App</strong>.</p>
+          </div>
+          <div className="rounded-2xl border border-slate-100 bg-slate-50 p-3">
+            <div className="font-bold text-teal-800">iPhone (Safari)</div>
+            <p className="mt-1 leading-relaxed">Ketuk ikon <strong>Bagikan (Share)</strong> di bawah layar → gulir ke bawah dan pilih <strong>Tambah ke Layar Utama</strong>.</p>
+          </div>
+        </div>
+        <button type="button" onClick={onClose} className="h-10 w-full rounded-xl bg-teal-700 font-semibold text-white hover:bg-teal-800">
+          Mengerti
+        </button>
+      </div>
+    </div>
+  );
 };
 
 /**
@@ -204,8 +254,9 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
   onOpenFullErp,
 }) => {
   const [tab, setTab] = useState<PwaTab>('mar');
-  const [locFilter, setLocFilter] = useState<string>(activeLocationId || '');
+  const [locFilter, setLocFilter] = useState<string>('');
   const [wardZone, setWardZone] = useState<'ALL' | 'GENERAL' | 'ICU' | 'ISOLATION' | 'BOARDING'>('ALL');
+  const effectiveLocFilter = locFilter || activeLocationId || '';
 
   // Standalone login state when accessed directly on mobile before auth
   const [tenantCode, setTenantCode] = useState('assya-clinic');
@@ -237,22 +288,25 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
   const [board, setBoard] = useState<WardBoardPayload | null>(null);
   const [quickTemp, setQuickTemp] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
   // Patient clinical sheet drawer
   const [sheetApptId, setSheetApptId] = useState<string | null>(null);
+  const [sheetTab, setSheetTab] = useState<SheetSubTab>('mar');
   const [sheetData, setSheetData] = useState<PatientSheetOverview | null>(null);
   const [sheetLoading, setSheetLoading] = useState(false);
+  const [sheetBusy, setSheetBusy] = useState(false);
   const [vitalForm, setVitalForm] = useState({ temperatureC: '', weightKg: '', heartRateBpm: '', respiratoryRateBpm: '', behavior: '' });
   const [nursingForm, setNursingForm] = useState({ category: 'NURSING' as 'NURSING' | 'VITALS' | 'FEEDING' | 'FLUID_THERAPY', instruction: '', dosageNotes: '', temperatureC: '', weightKg: '' });
   const [transferTargetId, setTransferTargetId] = useState('');
   const [markSterilOnTransfer, setMarkSterilOnTransfer] = useState(true);
-  const [sheetFeedback, setSheetFeedback] = useState<string | null>(null);
+  const [sheetFeedback, setSheetFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Daily report (Tab 3) & SBAR (Tab 4) state
   const [selectedApptId, setSelectedApptId] = useState<string>('');
   const [selectedOverview, setSelectedOverview] = useState<PatientSheetOverview | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
   const [dailyForm, setDailyForm] = useState({
     reportPeriod: 'PAGI' as 'PAGI' | 'SORE' | 'MALAM',
     moodStatus: 'STABIL' as 'AKTIF' | 'STABIL' | 'LEMAS' | 'KRITIS',
@@ -275,26 +329,20 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
   });
   const [sbarSubmitting, setSbarSubmitting] = useState(false);
 
-  const flashToast = (msg: string) => {
-    setToastMsg(msg);
+  const flashToast = useCallback((text: string, kind: 'ok' | 'err' = 'ok') => {
+    setToastMsg({ kind, text });
     window.setTimeout(() => setToastMsg(null), 3200);
-  };
+  }, []);
 
-  useEffect(() => {
-    if (activeLocationId && !locFilter) {
-      setLocFilter(activeLocationId);
-    }
-  }, [activeLocationId, locFilter]);
-
-  const loadWorkspace = async (silent = false) => {
+  const loadWorkspace = useCallback(async (silent = false) => {
     if (!liveConnected) return;
     if (!silent) setLoadingData(true);
     try {
       const marParams = new URLSearchParams({ status: marStatusFilter });
-      if (locFilter) marParams.set('locationId', locFilter);
+      if (effectiveLocFilter) marParams.set('locationId', effectiveLocFilter);
       if (wardZone !== 'ALL') marParams.set('wardZone', wardZone);
 
-      const boardUrl = locFilter ? `/inpatient/ward-board?locationId=${locFilter}` : '/inpatient/ward-board';
+      const boardUrl = effectiveLocFilter ? `/inpatient/ward-board?locationId=${effectiveLocFilter}` : '/inpatient/ward-board';
       const [marRes, boardRes] = await Promise.all([
         api.get<NurseStationPayload>(`/inpatient/nurse-station?${marParams.toString()}`),
         api.get<WardBoardPayload>(boardUrl),
@@ -304,16 +352,16 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
     } finally {
       if (!silent) setLoadingData(false);
     }
-  };
+  }, [effectiveLocFilter, liveConnected, marStatusFilter, wardZone]);
 
   useEffect(() => {
     void loadWorkspace();
-  }, [liveConnected, locFilter, wardZone, marStatusFilter]);
+  }, [loadWorkspace]);
 
   useRealtimePoll(() => loadWorkspace(true), 12000, liveConnected);
 
   const activePatients = useMemo(() => {
-    const list: Array<{ appointmentId: string; label: string; cageName: string; species: string | null }> = [];
+    const list: Array<{ appointmentId: string; label: string; patientName: string; customerName: string; cageName: string; species: string | null }> = [];
     const seen = new Set<string>();
     (board?.cages ?? []).forEach((cg) => {
       cg.occupants.forEach((occ) => {
@@ -322,6 +370,8 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
           list.push({
             appointmentId: occ.appointmentId,
             label: `${occ.patientName} (${cg.name}) — ${occ.customerName}`,
+            patientName: occ.patientName,
+            customerName: occ.customerName,
             cageName: cg.name,
             species: occ.species,
           });
@@ -334,6 +384,8 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
         list.push({
           appointmentId: occ.appointmentId,
           label: `${occ.patientName} (Belum Ada Kandang) — ${occ.customerName}`,
+          patientName: occ.patientName,
+          customerName: occ.customerName,
           cageName: 'Belum Diatur',
           species: occ.species,
         });
@@ -342,26 +394,33 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
     return list;
   }, [board]);
 
-  useEffect(() => {
-    if (!selectedApptId && activePatients.length > 0) {
-      setSelectedApptId(activePatients[0].appointmentId);
-    }
-  }, [activePatients, selectedApptId]);
+  const effectiveApptId = selectedApptId || activePatients[0]?.appointmentId || '';
+  const effectivePatient = useMemo(
+    () => activePatients.find((p) => p.appointmentId === effectiveApptId) ?? null,
+    [activePatients, effectiveApptId],
+  );
 
-  const loadSelectedOverview = async (apptId: string) => {
+  const loadSelectedOverview = useCallback(async (apptId: string) => {
     if (!liveConnected || !apptId) return;
-    const res = await api.get<PatientSheetOverview>(`/appointments/${apptId}/overview`);
-    setSelectedOverview(res);
-  };
+    setLoadingOverview(true);
+    try {
+      const res = await api.get<PatientSheetOverview>(`/appointments/${apptId}/overview`);
+      setSelectedOverview(res);
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, [liveConnected]);
 
   useEffect(() => {
-    if (liveConnected && selectedApptId && (tab === 'report' || tab === 'sbar')) {
-      void loadSelectedOverview(selectedApptId);
+    if (liveConnected && effectiveApptId && (tab === 'report' || tab === 'sbar')) {
+      void loadSelectedOverview(effectiveApptId);
     }
-  }, [liveConnected, selectedApptId, tab]);
+  }, [effectiveApptId, liveConnected, loadSelectedOverview, tab]);
 
-  const openPatientSheet = async (apptId: string) => {
+  const openPatientSheet = async (apptId: string, initialTab?: SheetSubTab) => {
     setSheetApptId(apptId);
+    if (initialTab) setSheetTab(initialTab);
+    else setSheetTab('mar');
     setSheetFeedback(null);
     setSheetLoading(true);
     try {
@@ -369,6 +428,8 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
       setSheetData(res);
       const freeCages = (board?.cages ?? []).filter((c) => c.id !== res.booking.facilityId && c.cageStatus === 'AVAILABLE');
       setTransferTargetId(freeCages[0]?.id ?? '');
+    } catch (err) {
+      setSheetFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal memuat lembar pasien.' });
     } finally {
       setSheetLoading(false);
     }
@@ -387,7 +448,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
       flashToast(nextStatus === 'DONE' ? `Tugas "${task.instruction}" ditandai selesai.` : `Tugas "${task.instruction}" dilewati.`);
       await loadWorkspace(true);
     } catch (err) {
-      flashToast(err instanceof Error ? err.message : 'Gagal memperbarui status tugas.');
+      flashToast(err instanceof Error ? err.message : 'Gagal memperbarui status tugas.', 'err');
     } finally {
       setBusyId(null);
     }
@@ -401,7 +462,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
       flashToast(`${cage.name} selesai disterilisasi & siap dipakai.`);
       await loadWorkspace(true);
     } catch (err) {
-      flashToast(err instanceof Error ? err.message : 'Gagal menandai sterilisasi.');
+      flashToast(err instanceof Error ? err.message : 'Gagal menandai sterilisasi.', 'err');
     } finally {
       setBusyId(null);
     }
@@ -437,12 +498,12 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
     return (
       <div className="min-h-screen bg-slate-50 px-4 py-8 flex flex-col items-center justify-center">
         <div className="w-full max-w-md space-y-4">
-          <div className="rounded-2xl border border-teal-200 bg-white p-6 shadow-md space-y-4">
+          <div className="rounded-3xl border border-teal-200/80 bg-white p-6 shadow-md space-y-4">
             <div className="flex items-center gap-3">
               {clinicBranding.logoUrl ? (
-                <img src={clinicBranding.logoUrl} alt={clinicBranding.clinicName} className="h-11 w-11 rounded-xl border bg-white object-contain p-0.5" />
+                <img src={clinicBranding.logoUrl} alt={clinicBranding.clinicName} className="h-11 w-11 rounded-2xl border bg-white object-contain p-0.5" />
               ) : (
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-700 text-lg font-bold text-white">A</div>
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-teal-700 text-lg font-bold text-white">A</div>
               )}
               <div>
                 <h1 className="text-lg font-bold text-slate-900">Assya Paramedis</h1>
@@ -459,7 +520,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                   required
                   value={tenantCode}
                   onChange={(e) => setTenantCode(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm"
+                  className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm focus:border-teal-600 focus:outline-none"
                 />
               </label>
               <label className="block">
@@ -470,7 +531,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                   autoComplete="username"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm"
+                  className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm focus:border-teal-600 focus:outline-none"
                 />
               </label>
               <label className="block">
@@ -481,15 +542,16 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm"
+                  className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm focus:border-teal-600 focus:outline-none"
                 />
               </label>
               <button
                 type="submit"
                 disabled={loginBusy}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 font-semibold text-white hover:bg-teal-800 disabled:opacity-60 transition"
               >
-                <LogIn className="h-4 w-4" /> {loginBusy ? 'Memverifikasi...' : 'Masuk ke Assya Paramedis'}
+                {loginBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
+                {loginBusy ? 'Memverifikasi...' : 'Masuk ke Assya Paramedis'}
               </button>
             </form>
 
@@ -497,7 +559,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
               <button
                 type="button"
                 onClick={() => void triggerInstall()}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 py-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-100/70"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 py-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-100/70 transition"
               >
                 <Download className="h-3.5 w-3.5" /> Cara Pasang App di HP (Android / iPhone)
               </button>
@@ -505,40 +567,21 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
           </div>
         </div>
 
-        {installGuideOpen && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 sm:items-center">
-            <div className="w-full max-w-sm rounded-2xl bg-white p-5 space-y-3 text-xs shadow-xl">
-              <div className="flex items-center justify-between border-b pb-2">
-                <h3 className="text-sm font-bold text-slate-900">Pasang Assya Paramedis di HP</h3>
-                <button type="button" onClick={() => setInstallGuideOpen(false)}><X className="h-4 w-4 text-slate-500" /></button>
-              </div>
-              <div className="space-y-2 text-slate-700">
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <div className="font-bold text-teal-800">Android (Google Chrome / Brave)</div>
-                  <p className="mt-0.5">Ketuk menu titik tiga (⋮) di pojok kanan atas browser → pilih <strong>Tambahkan ke Layar utama / Install App</strong>.</p>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <div className="font-bold text-teal-800">iPhone (Safari)</div>
-                  <p className="mt-0.5">Ketuk ikon <strong>Bagikan (Share)</strong> di bawah layar → gulir dan pilih <strong>Tambah ke Layar Utama (Add to Home Screen)</strong>.</p>
-                </div>
-              </div>
-              <button type="button" onClick={() => setInstallGuideOpen(false)} className="w-full rounded-xl bg-teal-700 py-2 font-semibold text-white">Mengerti</button>
-            </div>
-          </div>
-        )}
+        <InstallGuideModal open={installGuideOpen} onClose={() => setInstallGuideOpen(false)} />
       </div>
     );
   }
 
   const visibleCages = (board?.cages ?? []).filter((c) => wardZone === 'ALL' || c.wardZone === wardZone);
+  const overdueCount = marData?.kpis.overdueCount ?? 0;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
       {/* STICKY MOBILE TOP BAR */}
-      <header className="sticky top-0 z-30 border-b border-teal-800/10 bg-teal-700 px-3.5 py-2.5 text-white shadow-sm">
+      <header className="sticky top-0 z-30 border-b border-teal-800/15 bg-teal-700 px-3.5 py-2.5 text-white shadow-sm">
         <div className="mx-auto flex max-w-xl items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15 font-bold text-white">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white">
               <HeartPulse className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -549,16 +592,17 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
 
           <div className="flex shrink-0 items-center gap-1.5">
             <select
-              value={locFilter}
+              aria-label="Filter Cabang"
+              value={effectiveLocFilter}
               onChange={(e) => {
                 setLocFilter(e.target.value);
                 if (e.target.value) onChangeLocation(e.target.value);
               }}
-              className="h-8 max-w-[125px] truncate rounded-lg border border-white/25 bg-white/15 px-2 text-[11px] font-semibold text-white outline-none"
+              className="h-8 max-w-[125px] truncate rounded-xl border border-white/25 bg-teal-800/70 px-2.5 text-[11px] font-semibold text-white outline-none"
             >
-              <option value="" className="text-slate-900">Semua Cabang</option>
+              <option value="" className="bg-white text-slate-900">Semua Cabang</option>
               {locations.map((l) => (
-                <option key={l.id} value={l.id} className="text-slate-900">{l.name}</option>
+                <option key={l.id} value={l.id} className="bg-white text-slate-900">{l.name}</option>
               ))}
             </select>
             {!isStandalone && (
@@ -566,7 +610,8 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                 type="button"
                 onClick={() => void triggerInstall()}
                 title="Pasang ke Layar Utama HP"
-                className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/20 px-2 text-[11px] font-semibold text-white hover:bg-white/30"
+                aria-label="Pasang ke Layar Utama HP"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25 transition"
               >
                 <Download className="h-3.5 w-3.5" />
               </button>
@@ -575,7 +620,8 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
               type="button"
               onClick={() => void loadWorkspace()}
               title="Muat ulang data"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25"
+              aria-label="Muat ulang data"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25 transition"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin' : ''}`} />
             </button>
@@ -584,9 +630,13 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
       </header>
 
       {toastMsg && (
-        <div className="mx-auto mt-2 max-w-xl px-3">
-          <div className="rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900 shadow-xs">
-            {toastMsg}
+        <div className="mx-auto mt-2.5 max-w-xl px-3.5">
+          <div className={`rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs ${
+            toastMsg.kind === 'err'
+              ? 'border-rose-300 bg-rose-50 text-rose-800'
+              : 'border-teal-300 bg-teal-50 text-teal-900'
+          }`}>
+            {toastMsg.text}
           </div>
         </div>
       )}
@@ -595,14 +645,14 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
       <main className="mx-auto max-w-xl space-y-3.5 p-3.5 text-xs">
         {/* BANGSAL ZONE CHIPS (SHARED ON MAR & CAGES) */}
         {(tab === 'mar' || tab === 'cages') && (
-          <div className="flex gap-1.5 overflow-x-auto pb-1">
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
             {ZONE_OPTIONS.map((z) => (
               <button
                 key={z.key}
                 type="button"
                 onClick={() => setWardZone(z.key)}
                 className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                  wardZone === z.key ? 'bg-teal-700 text-white shadow-xs' : 'border border-slate-200 bg-white text-slate-600'
+                  wardZone === z.key ? 'bg-teal-700 text-white shadow-2xs' : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
                 {z.label}
@@ -615,18 +665,36 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
         {tab === 'mar' && (
           <div className="space-y-3">
             <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3">
+              <button
+                type="button"
+                onClick={() => setMarStatusFilter('OVERDUE')}
+                className={`rounded-2xl border p-3 text-left transition ${
+                  marStatusFilter === 'OVERDUE' ? 'border-rose-400 bg-rose-50 ring-2 ring-rose-200' : 'border-rose-200 bg-rose-50/70'
+                }`}
+              >
                 <div className="text-[11px] font-semibold text-rose-700">Terlewat</div>
-                <div className="mt-0.5 text-xl font-bold text-rose-900 tabular-nums">{marData?.kpis.overdueCount ?? 0}</div>
-              </div>
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
+                <div className="mt-0.5 text-xl font-bold text-rose-900 tabular-nums">{overdueCount}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarStatusFilter('ACTIONABLE')}
+                className={`rounded-2xl border p-3 text-left transition ${
+                  marStatusFilter === 'ACTIONABLE' ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200' : 'border-amber-200 bg-amber-50/70'
+                }`}
+              >
                 <div className="text-[11px] font-semibold text-amber-800">Segera (&lt;60m)</div>
                 <div className="mt-0.5 text-xl font-bold text-amber-900 tabular-nums">{marData?.kpis.dueSoonCount ?? 0}</div>
-              </div>
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarStatusFilter('DONE')}
+                className={`rounded-2xl border p-3 text-left transition ${
+                  marStatusFilter === 'DONE' ? 'border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200' : 'border-emerald-200 bg-emerald-50/70'
+                }`}
+              >
                 <div className="text-[11px] font-semibold text-emerald-800">Selesai</div>
                 <div className="mt-0.5 text-xl font-bold text-emerald-900 tabular-nums">{marData?.kpis.doneCount ?? 0}</div>
-              </div>
+              </button>
             </div>
 
             <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1">
@@ -640,7 +708,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                   type="button"
                   onClick={() => setMarStatusFilter(key)}
                   className={`rounded-lg py-1.5 font-semibold transition ${
-                    marStatusFilter === key ? 'bg-teal-700 text-white' : 'text-slate-600'
+                    marStatusFilter === key ? 'bg-teal-700 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-50'
                   }`}
                 >
                   {lbl}
@@ -648,81 +716,113 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
               ))}
             </div>
 
-            <div className="space-y-2.5">
-              {(marData?.tasks ?? []).map((t) => (
-                <div key={t.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-bold text-slate-900">{t.patientName}</span>
-                        <span className="rounded-md bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-900">{t.cageName}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-500">{t.customerName} • {new Date(t.scheduledAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
+            {!marData && loadingData ? (
+              <div className="space-y-2.5 animate-pulse">
+                {[0, 1, 2].map((k) => (
+                  <div key={k} className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5">
+                    <div className="flex justify-between">
+                      <div className="h-4 w-32 rounded bg-slate-200" />
+                      <div className="h-4 w-16 rounded-full bg-slate-100" />
                     </div>
-                    {t.urgency === 'OVERDUE' && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800"><AlertTriangle className="h-3 w-3" /> TERLEWAT</span>}
-                    {t.urgency === 'DUE_SOON' && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800"><Clock className="h-3 w-3" /> SEGERA</span>}
-                    {t.urgency === 'DONE' && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800"><CheckCircle2 className="h-3 w-3" /> SELESAI</span>}
-                    {t.urgency === 'UPCOMING' && <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">TERJADWAL</span>}
+                    <div className="h-12 rounded-xl bg-slate-100" />
                   </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {(marData?.tasks ?? []).map((t) => {
+                  const accentClass =
+                    t.urgency === 'OVERDUE'
+                      ? 'border-l-4 border-l-rose-500'
+                      : t.urgency === 'DUE_SOON'
+                        ? 'border-l-4 border-l-amber-400'
+                        : t.urgency === 'DONE'
+                          ? 'border-l-4 border-l-emerald-500'
+                          : 'border-l-4 border-l-sky-400';
 
-                  <div className="rounded-xl bg-slate-50 px-3 py-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wide text-teal-800">{t.category}</div>
-                    <div className="font-bold text-slate-900 text-xs">{t.instruction}</div>
-                    {t.dosageNotes && <div className="mt-0.5 text-[11px] text-slate-600">{t.dosageNotes}</div>}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {t.taskStatus === 'PENDING' ? (
-                      <>
-                        <input
-                          type="number"
-                          min={10}
-                          max={50}
-                          step="0.1"
-                          placeholder="Suhu °C"
-                          value={quickTemp[t.id] ?? ''}
-                          onChange={(e) => setQuickTemp({ ...quickTemp, [t.id]: e.target.value })}
-                          className="h-9 w-24 rounded-xl border border-slate-300 px-2.5 text-xs tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          disabled={busyId === t.id}
-                          onClick={() => void handleMarTask(t, 'DONE')}
-                          className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-700 px-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                        >
-                          <CheckCircle2 className="h-4 w-4" /> Selesai
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === t.id}
-                          onClick={() => void handleMarTask(t, 'SKIPPED')}
-                          className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-slate-300 px-2.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                        >
-                          <SkipForward className="h-3.5 w-3.5" /> Lewati
-                        </button>
-                      </>
-                    ) : (
-                      <div className="flex-1 text-[11px] font-medium text-emerald-700">
-                        Oleh: {t.completedByName || 'Paramedis'}
+                  return (
+                    <div key={t.id} className={`rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-2.5 ${accentClass}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-bold text-slate-900">{t.patientName}</span>
+                            <span className="rounded-md bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-900">{t.cageName}</span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            {t.customerName} • {new Date(t.scheduledAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                        </div>
+                        {t.urgency === 'OVERDUE' && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800"><AlertTriangle className="h-3 w-3" /> TERLEWAT</span>}
+                        {t.urgency === 'DUE_SOON' && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800"><Clock className="h-3 w-3" /> SEGERA</span>}
+                        {t.urgency === 'DONE' && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800"><CheckCircle2 className="h-3 w-3" /> SELESAI</span>}
+                        {t.urgency === 'UPCOMING' && <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">TERJADWAL</span>}
                       </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void openPatientSheet(t.appointmentId)}
-                      className="inline-flex h-9 items-center rounded-xl border border-teal-200 bg-teal-50/70 px-3 font-semibold text-teal-800"
-                    >
-                      Pasien
-                    </button>
-                  </div>
-                </div>
-              ))}
 
-              {(marData?.tasks ?? []).length === 0 && (
-                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-400">
-                  Tidak ada tugas MAR pada filter ini.
-                </div>
-              )}
-            </div>
+                      <div className="rounded-xl bg-slate-50 px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-teal-800">
+                          {CATEGORY_LABELS[t.category] || t.category}
+                        </div>
+                        <div className="mt-0.5 text-xs font-bold text-slate-900">{t.instruction}</div>
+                        {t.dosageNotes && <div className="mt-0.5 text-[11px] text-slate-600">{t.dosageNotes}</div>}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {t.taskStatus === 'PENDING' ? (
+                          <>
+                            <input
+                              type="number"
+                              min={10}
+                              max={50}
+                              step="0.1"
+                              onWheel={(ev) => ev.currentTarget.blur()}
+                              placeholder="Suhu °C"
+                              value={quickTemp[t.id] ?? ''}
+                              onChange={(e) => setQuickTemp({ ...quickTemp, [t.id]: e.target.value })}
+                              className="h-9 w-22 rounded-xl border border-slate-300 px-2.5 text-xs tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyId === t.id}
+                              onClick={() => void handleMarTask(t, 'DONE')}
+                              className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-700 px-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 transition"
+                            >
+                              {busyId === t.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Selesai
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === t.id}
+                              onClick={() => void handleMarTask(t, 'SKIPPED')}
+                              title="Lewati tugas ini"
+                              aria-label="Lewati tugas"
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition"
+                            >
+                              <SkipForward className="h-4 w-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <div className="flex-1 text-[11px] font-medium text-emerald-700">
+                            Oleh: {t.completedByName || 'Paramedis'}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void openPatientSheet(t.appointmentId)}
+                          className="inline-flex h-9 items-center gap-1 rounded-xl border border-teal-200 bg-teal-50/70 px-2.5 font-semibold text-teal-800 hover:bg-teal-100/70 transition"
+                        >
+                          Pasien <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {(marData?.tasks ?? []).length === 0 && (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-400">
+                    Tidak ada tugas MAR pada filter ini.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -730,16 +830,16 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
         {tab === 'cages' && (
           <div className="space-y-3">
             <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-2xl border bg-white p-3">
-                <div className="text-[11px] text-slate-500">Terisi</div>
-                <div className="mt-0.5 text-lg font-bold text-purple-800 tabular-nums">{board?.kpis.occupiedCages ?? 0}</div>
+              <div className="rounded-2xl border border-purple-200 bg-purple-50/50 p-3">
+                <div className="text-[11px] font-semibold text-purple-800">Terisi</div>
+                <div className="mt-0.5 text-lg font-bold text-purple-900 tabular-nums">{board?.kpis.occupiedCages ?? 0}</div>
               </div>
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
-                <div className="text-[11px] text-emerald-800">Tersedia</div>
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
+                <div className="text-[11px] font-semibold text-emerald-800">Tersedia</div>
                 <div className="mt-0.5 text-lg font-bold text-emerald-900 tabular-nums">{board?.kpis.availableCages ?? 0}</div>
               </div>
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
-                <div className="text-[11px] text-amber-800">Sterilisasi</div>
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3">
+                <div className="text-[11px] font-semibold text-amber-800">Sterilisasi</div>
                 <div className="mt-0.5 text-lg font-bold text-amber-900 tabular-nums">{board?.kpis.sterilizationCages ?? 0}</div>
               </div>
             </div>
@@ -747,96 +847,114 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
             {(board?.unassignedPatients.length ?? 0) > 0 && (
               <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2">
                 <div className="font-bold text-amber-950 flex items-center gap-1.5">
-                  <AlertTriangle className="h-4 w-4 text-amber-700" /> Pasien Belum Ditempatkan ke Kandang ({board?.unassignedPatients.length})
+                  <AlertTriangle className="h-4 w-4 text-amber-700" /> Belum Ada Kandang ({board?.unassignedPatients.length})
                 </div>
                 {board?.unassignedPatients.map((up) => (
                   <button
                     key={up.appointmentId}
                     type="button"
-                    onClick={() => void openPatientSheet(up.appointmentId)}
-                    className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-white px-3 py-2 text-left"
+                    onClick={() => void openPatientSheet(up.appointmentId, 'cage')}
+                    className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-white px-3 py-2 text-left hover:bg-amber-50/40 transition"
                   >
                     <div>
                       <div className="font-bold text-slate-900">{up.patientName}</div>
                       <div className="text-[11px] text-slate-500">{up.customerName} • Hari ke-{up.dayNumber}</div>
                     </div>
-                    <span className="rounded-lg bg-purple-700 px-2.5 py-1 text-[11px] font-semibold text-white">Buka</span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-purple-700 px-2.5 py-1 text-[11px] font-semibold text-white">
+                      Atur <ChevronRight className="h-3.5 w-3.5" />
+                    </span>
                   </button>
                 ))}
               </div>
             )}
 
-            <div className="space-y-2.5">
-              {visibleCages.map((cg) => (
-                <div
-                  key={cg.id}
-                  className={`rounded-2xl border bg-white p-3.5 shadow-2xs space-y-2.5 ${
-                    cg.cageStatus === 'STERILIZATION'
-                      ? 'border-amber-300 bg-amber-50/30'
-                      : cg.cageStatus === 'OCCUPIED'
-                        ? (cg.wardZone === 'ISOLATION' ? 'border-rose-300' : 'border-purple-300')
-                        : 'border-emerald-200'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <BedDouble className="h-4 w-4 text-teal-700" />
-                        <span className="text-sm font-bold text-slate-900">{cg.name}</span>
-                      </div>
-                      <span className={`mt-1 inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${ZONE_BADGES[cg.wardZone] || 'bg-slate-100 text-slate-700'}`}>
-                        {cg.wardZone}
-                      </span>
-                    </div>
-                    <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                      cg.cageStatus === 'AVAILABLE' ? 'bg-emerald-100 text-emerald-800'
-                      : cg.cageStatus === 'OCCUPIED' ? 'bg-purple-100 text-purple-900'
-                      : cg.cageStatus === 'STERILIZATION' ? 'bg-amber-200 text-amber-950'
-                      : 'bg-slate-200 text-slate-700'
-                    }`}>
-                      {cg.cageStatus === 'AVAILABLE' ? 'TERSEDIA' : cg.cageStatus === 'OCCUPIED' ? 'TERISI' : cg.cageStatus === 'STERILIZATION' ? 'PERLU STERILISASI' : cg.cageStatus}
-                    </span>
+            {!board && loadingData ? (
+              <div className="space-y-2.5 animate-pulse">
+                {[0, 1].map((k) => (
+                  <div key={k} className="rounded-2xl border bg-white p-4 space-y-2.5">
+                    <div className="h-4 w-28 rounded bg-slate-200" />
+                    <div className="h-16 rounded-xl bg-slate-100" />
                   </div>
-
-                  {cg.occupants.map((occ) => (
-                    <button
-                      key={occ.appointmentId}
-                      type="button"
-                      onClick={() => void openPatientSheet(occ.appointmentId)}
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-left space-y-1.5 active:bg-teal-50"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-slate-900">{occ.patientName} {occ.species ? `(${occ.species})` : ''}</span>
-                        <span className="rounded-full bg-teal-700 px-2 py-0.5 text-[10px] font-bold text-white">Hari ke-{occ.dayNumber}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-600">Pemilik: <strong>{occ.customerName}</strong> • Dokter: {occ.leadDoctorName}</div>
-                      {occ.diagnosis && <div className="text-[11px] text-slate-700">Dx: {occ.diagnosis}</div>}
-                      <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
-                        <div className="flex flex-wrap gap-1">
-                          {occ.alertFlags.map((fl) => (
-                            <span key={fl} className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">{fl}</span>
-                          ))}
-                        </div>
-                        <span className="text-[11px] font-bold text-teal-800">
-                          {occ.pendingTasksCount > 0 ? `${occ.pendingTasksCount} MAR tertunda →` : 'Lihat Lembar Pasien →'}
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {visibleCages.map((cg) => (
+                  <div
+                    key={cg.id}
+                    className={`rounded-2xl border bg-white p-3.5 shadow-2xs space-y-2.5 ${
+                      cg.cageStatus === 'STERILIZATION'
+                        ? 'border-amber-300 bg-amber-50/20'
+                        : cg.cageStatus === 'OCCUPIED'
+                          ? (cg.wardZone === 'ISOLATION' ? 'border-rose-300' : 'border-purple-300')
+                          : 'border-emerald-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <BedDouble className="h-4 w-4 shrink-0 text-teal-700" />
+                        <span className="truncate text-sm font-bold text-slate-900">{cg.name}</span>
+                        <span className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${ZONE_BADGES[cg.wardZone] || 'bg-slate-100 text-slate-700'}`}>
+                          {ZONE_LABELS[cg.wardZone] || cg.wardZone}
                         </span>
                       </div>
-                    </button>
-                  ))}
+                      <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        cg.cageStatus === 'AVAILABLE' ? 'bg-emerald-100 text-emerald-800'
+                        : cg.cageStatus === 'OCCUPIED' ? 'bg-purple-100 text-purple-900'
+                        : cg.cageStatus === 'STERILIZATION' ? 'bg-amber-200 text-amber-950'
+                        : 'bg-slate-200 text-slate-700'
+                      }`}>
+                        {cg.cageStatus === 'AVAILABLE' ? 'SIAP PAKAI' : cg.cageStatus === 'OCCUPIED' ? 'TERISI' : cg.cageStatus === 'STERILIZATION' ? 'STERILISASI' : cg.cageStatus}
+                      </span>
+                    </div>
 
-                  {cg.cageStatus === 'STERILIZATION' && (
-                    <button
-                      type="button"
-                      disabled={busyId === cg.id}
-                      onClick={() => void handleSterilize(cg)}
-                      className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
-                    >
-                      <Sparkles className="h-4 w-4" /> Tandai Sterilisasi Selesai (Siap Pakai)
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
+                    {cg.occupants.map((occ) => (
+                      <button
+                        key={occ.appointmentId}
+                        type="button"
+                        onClick={() => void openPatientSheet(occ.appointmentId)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-left space-y-1.5 active:bg-teal-50 transition"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-slate-900">{occ.patientName} {occ.species ? `(${occ.species})` : ''}</span>
+                          <span className="shrink-0 rounded-full bg-teal-700 px-2 py-0.5 text-[10px] font-bold text-white">Hari {occ.dayNumber}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-600">Pemilik: <strong>{occ.customerName}</strong> • {occ.leadDoctorName}</div>
+                        {occ.diagnosis && <div className="text-[11px] text-slate-700">Dx: {occ.diagnosis}</div>}
+                        <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                          <div className="flex flex-wrap gap-1">
+                            {occ.alertFlags.map((fl) => (
+                              <span key={fl} className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">{fl}</span>
+                            ))}
+                          </div>
+                          <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-teal-800">
+                            {occ.pendingTasksCount > 0 ? `${occ.pendingTasksCount} MAR tertunda` : 'Lembar Pasien'} <ChevronRight className="h-3.5 w-3.5" />
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+
+                    {cg.cageStatus === 'STERILIZATION' && (
+                      <button
+                        type="button"
+                        disabled={busyId === cg.id}
+                        onClick={() => void handleSterilize(cg)}
+                        className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 font-semibold text-white hover:bg-amber-700 disabled:opacity-50 transition"
+                      >
+                        {busyId === cg.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                        Selesai Sterilisasi (Siap Pakai)
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                {visibleCages.length === 0 && (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-400">
+                    Tidak ada kandang di zona bangsal ini.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -844,8 +962,15 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
         {tab === 'report' && (
           <div className="space-y-3">
             <div className="rounded-2xl border border-emerald-200 bg-white p-4 space-y-3 shadow-2xs">
-              <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
-                <Camera className="h-4 w-4 text-emerald-700" /> Laporan Harian Pemilik (Kamera + AI)
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
+                  <Camera className="h-4 w-4 text-emerald-700" /> Laporan Harian Pemilik
+                </div>
+                {effectivePatient && (
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 border border-emerald-200">
+                    {effectivePatient.cageName}
+                  </span>
+                )}
               </div>
 
               {activePatients.length === 0 ? (
@@ -856,7 +981,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    if (!selectedApptId) return;
+                    if (!effectiveApptId) return;
                     setDailyFeedback(null);
                     const tempTrimmed = dailyForm.temperatureC.trim();
                     if (tempTrimmed !== '' && (Number(tempTrimmed) < 10 || Number(tempTrimmed) > 50 || Number.isNaN(Number(tempTrimmed)))) {
@@ -877,9 +1002,9 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                         fd.append('sendWhatsApp', dailyForm.sendWhatsApp ? '1' : '0');
                         fd.append('includeRunningBill', '0');
                         dailyMediaFiles.forEach((f) => fd.append('photos[]', f));
-                        saved = await api.upload<{ usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${selectedApptId}/daily-reports`, fd);
+                        saved = await api.upload<{ usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${effectiveApptId}/daily-reports`, fd);
                       } else {
-                        saved = await api.post<{ usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${selectedApptId}/daily-reports`, {
+                        saved = await api.post<{ usedAi?: boolean; aiModelUsed?: string | null }>(`/appointments/${effectiveApptId}/daily-reports`, {
                           reportPeriod: dailyForm.reportPeriod,
                           moodStatus: dailyForm.moodStatus,
                           appetiteStatus: dailyForm.appetiteStatus,
@@ -898,7 +1023,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                           ? `Laporan dirapikan AI (${saved.aiModelUsed || 'Geraikita'}) & dikirim ke Portal Pemilik.`
                           : 'Laporan berhasil disimpan & dibagikan ke Portal Pemilik.',
                       });
-                      await loadSelectedOverview(selectedApptId);
+                      await loadSelectedOverview(effectiveApptId);
                     } catch (err) {
                       setDailyFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal mengirim laporan harian.' });
                     } finally {
@@ -908,9 +1033,9 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                   className="space-y-2.5"
                 >
                   <div>
-                    <label className="text-[11px] font-semibold text-slate-600">Pilih Pasien Rawat Inap</label>
+                    <label className="text-[11px] font-semibold text-slate-600">Pasien Rawat Inap</label>
                     <select
-                      value={selectedApptId}
+                      value={effectiveApptId}
                       onChange={(e) => setSelectedApptId(e.target.value)}
                       className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
                     >
@@ -927,18 +1052,18 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                   )}
 
                   <div className="grid grid-cols-3 gap-2">
-                    <select value={dailyForm.reportPeriod} onChange={(e) => setDailyForm({ ...dailyForm, reportPeriod: e.target.value as 'PAGI' | 'SORE' | 'MALAM' })} className="h-9 rounded-xl border border-slate-300 px-2 font-medium">
+                    <select value={dailyForm.reportPeriod} onChange={(e) => setDailyForm({ ...dailyForm, reportPeriod: e.target.value as 'PAGI' | 'SORE' | 'MALAM' })} className="h-9 rounded-xl border border-slate-300 bg-white px-2 font-medium">
                       <option value="PAGI">Pagi</option>
                       <option value="SORE">Sore</option>
                       <option value="MALAM">Malam</option>
                     </select>
-                    <select value={dailyForm.moodStatus} onChange={(e) => setDailyForm({ ...dailyForm, moodStatus: e.target.value as typeof dailyForm.moodStatus })} className="h-9 rounded-xl border border-slate-300 px-2 font-medium">
+                    <select value={dailyForm.moodStatus} onChange={(e) => setDailyForm({ ...dailyForm, moodStatus: e.target.value as typeof dailyForm.moodStatus })} className="h-9 rounded-xl border border-slate-300 bg-white px-2 font-medium">
                       <option value="AKTIF">Aktif</option>
                       <option value="STABIL">Stabil</option>
                       <option value="LEMAS">Lemas</option>
                       <option value="KRITIS">Kritis</option>
                     </select>
-                    <select value={dailyForm.appetiteStatus} onChange={(e) => setDailyForm({ ...dailyForm, appetiteStatus: e.target.value as typeof dailyForm.appetiteStatus })} className="h-9 rounded-xl border border-slate-300 px-2 font-medium">
+                    <select value={dailyForm.appetiteStatus} onChange={(e) => setDailyForm({ ...dailyForm, appetiteStatus: e.target.value as typeof dailyForm.appetiteStatus })} className="h-9 rounded-xl border border-slate-300 bg-white px-2 font-medium">
                       <option value="NORMAL">Lahap</option>
                       <option value="LOW">Menurun</option>
                       <option value="ASSISTED">Suap</option>
@@ -947,8 +1072,8 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <input type="number" min={10} max={50} step="0.1" placeholder="Suhu °C (mis. 38.5)" value={dailyForm.temperatureC} onChange={(e) => setDailyForm({ ...dailyForm, temperatureC: e.target.value })} className="h-9 rounded-xl border border-slate-300 px-3 tabular-nums" />
-                    <input type="number" min={0} max={999} step="0.01" placeholder="Berat kg" value={dailyForm.weightKg} onChange={(e) => setDailyForm({ ...dailyForm, weightKg: e.target.value })} className="h-9 rounded-xl border border-slate-300 px-3 tabular-nums" />
+                    <input type="number" min={10} max={50} step="0.1" onWheel={(ev) => ev.currentTarget.blur()} placeholder="Suhu °C (mis. 38.5)" value={dailyForm.temperatureC} onChange={(e) => setDailyForm({ ...dailyForm, temperatureC: e.target.value })} className="h-9 rounded-xl border border-slate-300 px-3 tabular-nums" />
+                    <input type="number" min={0} max={999} step="0.01" onWheel={(ev) => ev.currentTarget.blur()} placeholder="Berat kg" value={dailyForm.weightKg} onChange={(e) => setDailyForm({ ...dailyForm, weightKg: e.target.value })} className="h-9 rounded-xl border border-slate-300 px-3 tabular-nums" />
                   </div>
 
                   <textarea
@@ -964,21 +1089,27 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
 
                   <label className="inline-flex items-center gap-2 font-medium text-slate-700">
                     <input type="checkbox" checked={dailyForm.sendWhatsApp} onChange={(e) => setDailyForm({ ...dailyForm, sendWhatsApp: e.target.checked })} />
-                    Kirim juga notifikasi ke WhatsApp pemilik
+                    Kirim notifikasi WhatsApp ke pemilik
                   </label>
 
                   <button
                     type="submit"
                     disabled={dailySubmitting}
-                    className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                    className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 transition"
                   >
-                    <Send className="h-4 w-4" /> {dailySubmitting ? 'Mengirim...' : 'Simpan & Kirim Laporan Pemilik'}
+                    {dailySubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                    {dailySubmitting ? 'Mengirim...' : 'Simpan & Kirim Laporan'}
                   </button>
                 </form>
               )}
             </div>
 
-            {(selectedOverview?.dailyReports?.length ?? 0) > 0 && (
+            {loadingOverview && !selectedOverview ? (
+              <div className="rounded-2xl border bg-white p-4 space-y-2 animate-pulse">
+                <div className="h-4 w-40 rounded bg-slate-200" />
+                <div className="h-16 rounded-xl bg-slate-100" />
+              </div>
+            ) : (selectedOverview?.dailyReports?.length ?? 0) > 0 && (
               <div className="rounded-2xl border bg-white p-4 space-y-2.5">
                 <div className="font-bold text-slate-800">Laporan Terbaru Pasien Ini</div>
                 {(selectedOverview?.dailyReports ?? []).slice(0, 3).map((dr) => (
@@ -1020,7 +1151,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
               ) : (
                 <>
                   <select
-                    value={selectedApptId}
+                    value={effectiveApptId}
                     onChange={(e) => setSelectedApptId(e.target.value)}
                     className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
                   >
@@ -1032,22 +1163,22 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
-                      if (!selectedApptId) return;
+                      if (!effectiveApptId) return;
                       setSbarSubmitting(true);
                       try {
-                        await api.post(`/appointments/${selectedApptId}/shift-handovers`, handoverForm);
+                        await api.post(`/appointments/${effectiveApptId}/shift-handovers`, handoverForm);
                         setHandoverForm({ ...handoverForm, situation: '', background: '', assessment: '', recommendation: '' });
                         flashToast('Catatan operan shift SBAR tersimpan.');
-                        await loadSelectedOverview(selectedApptId);
+                        await loadSelectedOverview(effectiveApptId);
                       } catch (err) {
-                        flashToast(err instanceof Error ? err.message : 'Gagal menyimpan operan shift.');
+                        flashToast(err instanceof Error ? err.message : 'Gagal menyimpan operan shift.', 'err');
                       } finally {
                         setSbarSubmitting(false);
                       }
                     }}
                     className="space-y-2"
                   >
-                    <select value={handoverForm.shiftName} onChange={(e) => setHandoverForm({ ...handoverForm, shiftName: e.target.value as 'PAGI' | 'SIANG' | 'MALAM' })} className="h-9 w-full rounded-xl border border-slate-300 px-3 font-semibold">
+                    <select value={handoverForm.shiftName} onChange={(e) => setHandoverForm({ ...handoverForm, shiftName: e.target.value as 'PAGI' | 'SIANG' | 'MALAM' })} className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 font-semibold">
                       <option value="PAGI">Shift Pagi</option>
                       <option value="SIANG">Shift Siang</option>
                       <option value="MALAM">Shift Malam</option>
@@ -1056,8 +1187,9 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                     <input placeholder="B — Riwayat / latar belakang" value={handoverForm.background} onChange={(e) => setHandoverForm({ ...handoverForm, background: e.target.value })} className="h-9 w-full rounded-xl border border-slate-300 px-3" />
                     <input placeholder="A — Asesmen kondisi saat ini" value={handoverForm.assessment} onChange={(e) => setHandoverForm({ ...handoverForm, assessment: e.target.value })} className="h-9 w-full rounded-xl border border-slate-300 px-3" />
                     <textarea required rows={2} placeholder="R — Rekomendasi untuk shift berikutnya *" value={handoverForm.recommendation} onChange={(e) => setHandoverForm({ ...handoverForm, recommendation: e.target.value })} className="w-full rounded-xl border border-slate-300 p-2.5" />
-                    <button type="submit" disabled={sbarSubmitting} className="h-10 w-full rounded-xl bg-slate-800 font-semibold text-white hover:bg-slate-900 disabled:opacity-60">
-                      {sbarSubmitting ? 'Menyimpan...' : 'Simpan Operan Shift SBAR'}
+                    <button type="submit" disabled={sbarSubmitting} className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-slate-800 font-semibold text-white hover:bg-slate-900 disabled:opacity-60 transition">
+                      {sbarSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {sbarSubmitting ? 'Menyimpan...' : 'Simpan SBAR'}
                     </button>
                   </form>
 
@@ -1074,13 +1206,17 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                             <button
                               type="button"
                               onClick={async () => {
-                                await api.post(`/appointments/${selectedApptId}/shift-handovers/${sh.id}/ack`, {});
-                                flashToast('Operan shift dikonfirmasi diterima.');
-                                await loadSelectedOverview(selectedApptId);
+                                try {
+                                  await api.post(`/appointments/${effectiveApptId}/shift-handovers/${sh.id}/ack`, {});
+                                  flashToast('Operan shift dikonfirmasi diterima.');
+                                  await loadSelectedOverview(effectiveApptId);
+                                } catch (err) {
+                                  flashToast(err instanceof Error ? err.message : 'Gagal konfirmasi shift.', 'err');
+                                }
                               }}
-                              className="rounded-lg bg-teal-700 px-2.5 py-1 text-[10px] font-semibold text-white"
+                              className="rounded-lg bg-teal-700 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-teal-800"
                             >
-                              Konfirmasi Terima
+                              Terima Shift
                             </button>
                           )}
                         </div>
@@ -1097,21 +1233,31 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
 
             {/* PROFIL & SESI STAF */}
             <div className="rounded-2xl border bg-white p-4 space-y-3 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-sm font-bold text-slate-900">{session?.staffName || 'Paramedis'}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900">{session?.staffName || 'Paramedis'}</div>
                   <div className="text-[11px] text-slate-500">Role: {session?.roleLabel || 'Paramedis'}</div>
                 </div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-[10px] font-bold text-teal-800">
-                  <ShieldCheck className="h-3.5 w-3.5" /> Mode Paramedis PWA
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-[10px] font-bold text-teal-800 border border-teal-200">
+                  <ShieldCheck className="h-3.5 w-3.5" /> Paramedis PWA
                 </span>
               </div>
+
+              {!isStandalone && (
+                <button
+                  type="button"
+                  onClick={() => void triggerInstall()}
+                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 font-semibold text-teal-800 hover:bg-teal-100/70 transition"
+                >
+                  <Download className="h-4 w-4" /> Panduan Pasang Aplikasi di HP
+                </button>
+              )}
 
               {!session?.isParamedic && onOpenFullErp && (
                 <button
                   type="button"
                   onClick={onOpenFullErp}
-                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50 transition"
                 >
                   <Monitor className="h-4 w-4" /> Buka Web ERP Lengkap
                 </button>
@@ -1120,7 +1266,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
               <button
                 type="button"
                 onClick={() => void onLogout()}
-                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700 hover:bg-rose-100"
+                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700 hover:bg-rose-100 transition"
               >
                 <LogOut className="h-4 w-4" /> Keluar dari Akun
               </button>
@@ -1130,7 +1276,7 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
       </main>
 
       {/* MOBILE BOTTOM NAVIGATION */}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur">
+      <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         <div className="mx-auto grid max-w-xl grid-cols-4">
           {([
             ['mar', 'Jadwal MAR', <ClipboardList key="mar" className="h-5 w-5" />],
@@ -1144,11 +1290,18 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
                 key={key}
                 type="button"
                 onClick={() => setTab(key)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-semibold transition ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-semibold transition ${
                   active ? 'text-teal-700' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                {icon}
+                <span className="relative">
+                  {icon}
+                  {key === 'mar' && overdueCount > 0 && (
+                    <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                      {overdueCount > 9 ? '9+' : overdueCount}
+                    </span>
+                  )}
+                </span>
                 <span>{label}</span>
               </button>
             );
@@ -1158,195 +1311,300 @@ export const ParamedicPwaView: React.FC<ParamedicPwaViewProps> = ({
 
       {/* PATIENT CLINICAL SHEET DRAWER (TANPA INPUT TAGIHAN/HARGA) */}
       {sheetApptId && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-900/50 sm:items-center sm:justify-center sm:p-4">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-white p-4 space-y-4 text-xs shadow-2xl sm:rounded-2xl">
-            <div className="flex items-start justify-between border-b pb-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  {sheetData?.booking.patientName || 'Pasien Rawat Inap'} {sheetData?.booking.species ? `(${sheetData.booking.species})` : ''}
-                </h2>
-                <div className="text-[11px] text-slate-500">
-                  {sheetData?.booking.customerName} • {sheetData?.booking.facilityName} • Dokter: {sheetData?.booking.leadDoctorName}
+        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-900/50 backdrop-blur-[1px] sm:items-center sm:justify-center sm:p-4">
+          <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white text-xs shadow-2xl sm:rounded-3xl">
+            <div className="shrink-0 border-b border-slate-100 px-4 pt-3 pb-3 space-y-2.5">
+              <div className="mx-auto h-1 w-10 rounded-full bg-slate-200 sm:hidden" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="truncate text-base font-bold text-slate-900">
+                    {sheetData?.booking.patientName || 'Pasien Rawat Inap'} {sheetData?.booking.species ? `(${sheetData.booking.species})` : ''}
+                  </h2>
+                  <div className="truncate text-[11px] text-slate-500">
+                    {sheetData?.booking.customerName} • {sheetData?.booking.facilityName} • {sheetData?.booking.leadDoctorName}
+                  </div>
                 </div>
-              </div>
-              <button type="button" onClick={() => setSheetApptId(null)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {sheetFeedback && (
-              <div className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 font-semibold text-teal-900">
-                {sheetFeedback}
-              </div>
-            )}
-
-            {sheetLoading ? (
-              <div className="py-10 text-center text-slate-400">Memuat lembar perawatan pasien...</div>
-            ) : sheetData && (
-              <div className="space-y-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedApptId(sheetData.booking.id);
-                    setSheetApptId(null);
-                    setTab('report');
-                  }}
-                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 font-semibold text-white"
-                >
-                  <Camera className="h-4 w-4" /> Buat Laporan &amp; Foto untuk Pemilik
+                <button type="button" onClick={() => setSheetApptId(null)} className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100">
+                  <X className="h-5 w-5" />
                 </button>
+              </div>
 
-                {/* INPUT VITAL CEPAT */}
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    await api.post(`/appointments/${sheetData.booking.id}/vitals`, {
-                      temperatureC: vitalForm.temperatureC ? Number(vitalForm.temperatureC) : null,
-                      weightKg: vitalForm.weightKg ? Number(vitalForm.weightKg) : null,
-                      heartRateBpm: vitalForm.heartRateBpm ? Number(vitalForm.heartRateBpm) : null,
-                      respiratoryRateBpm: vitalForm.respiratoryRateBpm ? Number(vitalForm.respiratoryRateBpm) : null,
-                      behavior: vitalForm.behavior || null,
-                    });
-                    setVitalForm({ temperatureC: '', weightKg: '', heartRateBpm: '', respiratoryRateBpm: '', behavior: '' });
-                    setSheetFeedback('Tanda vital berhasil dicatat.');
-                    await openPatientSheet(sheetData.booking.id);
-                  }}
-                  className="rounded-2xl border p-3.5 space-y-2.5"
-                >
-                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                    <HeartPulse className="h-4 w-4 text-teal-700" /> Catat Tanda Vital Cepat
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input type="number" min={10} max={50} step="0.1" placeholder="Suhu (°C)" value={vitalForm.temperatureC} onChange={(e) => setVitalForm({ ...vitalForm, temperatureC: e.target.value })} className="h-9 rounded-xl border px-2.5 tabular-nums" />
-                    <input type="number" min={0} step="0.01" placeholder="Berat (kg)" value={vitalForm.weightKg} onChange={(e) => setVitalForm({ ...vitalForm, weightKg: e.target.value })} className="h-9 rounded-xl border px-2.5 tabular-nums" />
-                    <input type="number" min={0} placeholder="Nadi (BPM)" value={vitalForm.heartRateBpm} onChange={(e) => setVitalForm({ ...vitalForm, heartRateBpm: e.target.value })} className="h-9 rounded-xl border px-2.5 tabular-nums" />
-                    <input type="number" min={0} placeholder="Napas (/mnt)" value={vitalForm.respiratoryRateBpm} onChange={(e) => setVitalForm({ ...vitalForm, respiratoryRateBpm: e.target.value })} className="h-9 rounded-xl border px-2.5 tabular-nums" />
-                  </div>
-                  <input placeholder="Perilaku / catatan singkat (mis. Aktif, Mau makan)" value={vitalForm.behavior} onChange={(e) => setVitalForm({ ...vitalForm, behavior: e.target.value })} className="h-9 w-full rounded-xl border px-2.5" />
-                  <button type="submit" className="h-9 w-full rounded-xl bg-teal-700 font-semibold text-white">Simpan Tanda Vital</button>
-                </form>
-
-                {/* OBSERVASI KEPERAWATAN NON-TAGIHAN */}
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    await api.post(`/appointments/${sheetData.booking.id}/inpatient-logs`, {
-                      category: nursingForm.category,
-                      instruction: nursingForm.instruction,
-                      dosageNotes: nursingForm.dosageNotes || null,
-                      temperatureC: nursingForm.temperatureC ? Number(nursingForm.temperatureC) : null,
-                      weightKg: nursingForm.weightKg ? Number(nursingForm.weightKg) : null,
-                      taskStatus: 'DONE',
-                    });
-                    setNursingForm({ ...nursingForm, instruction: '', dosageNotes: '', temperatureC: '', weightKg: '' });
-                    setSheetFeedback('Catatan keperawatan ditambahkan.');
-                    await openPatientSheet(sheetData.booking.id);
-                    await loadWorkspace(true);
-                  }}
-                  className="rounded-2xl border p-3.5 space-y-2.5"
-                >
-                  <div className="font-bold text-slate-900">Catat Tindakan Perawatan Kandang (Non-Tagihan)</div>
-                  <select value={nursingForm.category} onChange={(e) => setNursingForm({ ...nursingForm, category: e.target.value as typeof nursingForm.category })} className="h-9 w-full rounded-xl border px-2.5">
-                    <option value="NURSING">Perawatan Kandang / Luka</option>
-                    <option value="FEEDING">Pemberian Pakan / Minum</option>
-                    <option value="VITALS">Cek Suhu &amp; Berat</option>
-                    <option value="FLUID_THERAPY">Pantau Infus</option>
-                  </select>
-                  <input required placeholder="Catatan perawatan yang dikerjakan *" value={nursingForm.instruction} onChange={(e) => setNursingForm({ ...nursingForm, instruction: e.target.value })} className="h-9 w-full rounded-xl border px-2.5" />
-                  <button type="submit" className="h-9 w-full rounded-xl bg-purple-700 font-semibold text-white">Simpan Catatan Perawatan</button>
-                </form>
-
-                {/* PINDAH KANDANG */}
-                {(board?.cages ?? []).some((c) => c.id !== sheetData.booking.facilityId && c.cageStatus === 'AVAILABLE') && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      if (!transferTargetId) return;
-                      await api.post(`/appointments/${sheetData.booking.id}/transfer-cage`, {
-                        toFacilityId: transferTargetId,
-                        reason: 'Pemindahan kandang dari PWA Paramedis',
-                        markPreviousSterilization: markSterilOnTransfer,
-                      });
-                      setSheetFeedback('Pasien berhasil dipindahkan ke kandang baru.');
-                      await loadWorkspace(true);
-                      await openPatientSheet(sheetData.booking.id);
-                    }}
-                    className="rounded-2xl border p-3.5 space-y-2"
-                  >
-                    <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                      <ArrowRightLeft className="h-4 w-4 text-purple-700" /> Pindah Kandang
-                    </div>
-                    <select value={transferTargetId} onChange={(e) => setTransferTargetId(e.target.value)} className="h-9 w-full rounded-xl border px-2.5">
-                      {(board?.cages ?? []).filter((c) => c.id !== sheetData.booking.facilityId && c.cageStatus === 'AVAILABLE').map((c) => (
-                        <option key={c.id} value={c.id}>{c.name} ({c.wardZone})</option>
-                      ))}
-                    </select>
-                    <label className="inline-flex items-center gap-2 text-slate-600">
-                      <input type="checkbox" checked={markSterilOnTransfer} onChange={(e) => setMarkSterilOnTransfer(e.target.checked)} />
-                      Tandai kandang lama perlu sterilisasi
-                    </label>
-                    <button type="submit" className="h-9 w-full rounded-xl border border-purple-700 font-semibold text-purple-800">Pindahkan Pasien</button>
-                  </form>
-                )}
-
-                {/* JADWAL MAR PASIEN */}
-                <div className="space-y-2">
-                  <div className="font-bold text-slate-800">Daftar MAR &amp; Observasi Pasien ({sheetData.inpatientLogs?.length ?? 0})</div>
-                  {(sheetData.inpatientLogs ?? []).map((lg) => (
-                    <div key={lg.id} className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${lg.taskStatus === 'DONE' ? 'bg-emerald-50/40 border-emerald-200' : 'bg-white'}`}>
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-900">{lg.instruction}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {new Date(lg.scheduledAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                          {lg.dosageNotes ? ` • ${lg.dosageNotes}` : ''}
-                        </div>
-                      </div>
-                      {lg.taskStatus === 'PENDING' ? (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await api.patch(`/appointments/${sheetData.booking.id}/inpatient-logs/${lg.id}`, { taskStatus: 'DONE' });
-                            await openPatientSheet(sheetData.booking.id);
-                            await loadWorkspace(true);
-                          }}
-                          className="shrink-0 rounded-lg bg-emerald-700 px-2.5 py-1.5 font-semibold text-white"
-                        >
-                          Selesai
-                        </button>
-                      ) : (
-                        <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">{lg.taskStatus}</span>
-                      )}
-                    </div>
+              {!sheetLoading && sheetData && (
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                  {([
+                    ['mar', `MAR & Tugas (${sheetData.inpatientLogs?.length ?? 0})`],
+                    ['vitals', `Tanda Vital (${sheetData.vitals.length})`],
+                    ['cage', 'Kandang & Foto'],
+                  ] as const).map(([subKey, lbl]) => (
+                    <button
+                      key={subKey}
+                      type="button"
+                      onClick={() => setSheetTab(subKey)}
+                      className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                        sheetTab === subKey ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+              {sheetFeedback && (
+                <div className={`rounded-xl border px-3 py-2 font-semibold ${
+                  sheetFeedback.kind === 'err' ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-teal-200 bg-teal-50 text-teal-900'
+                }`}>
+                  {sheetFeedback.text}
+                </div>
+              )}
+
+              {sheetLoading ? (
+                <PageLoadingSpinner compact label="Memuat lembar perawatan pasien..." />
+              ) : sheetData && (
+                <>
+                  {sheetTab === 'mar' && (
+                    <div className="space-y-3.5">
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          setSheetBusy(true);
+                          setSheetFeedback(null);
+                          try {
+                            await api.post(`/appointments/${sheetData.booking.id}/inpatient-logs`, {
+                              category: nursingForm.category,
+                              instruction: nursingForm.instruction,
+                              dosageNotes: nursingForm.dosageNotes || null,
+                              temperatureC: nursingForm.temperatureC ? Number(nursingForm.temperatureC) : null,
+                              weightKg: nursingForm.weightKg ? Number(nursingForm.weightKg) : null,
+                              taskStatus: 'DONE',
+                            });
+                            setNursingForm({ ...nursingForm, instruction: '', dosageNotes: '', temperatureC: '', weightKg: '' });
+                            await openPatientSheet(sheetData.booking.id, 'mar');
+                            setSheetFeedback({ kind: 'ok', text: 'Catatan perawatan ditambahkan.' });
+                            await loadWorkspace(true);
+                          } catch (err) {
+                            setSheetFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan catatan.' });
+                          } finally {
+                            setSheetBusy(false);
+                          }
+                        }}
+                        className="rounded-2xl border border-purple-200 bg-purple-50/30 p-3.5 space-y-2.5"
+                      >
+                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                          <Syringe className="h-3.5 w-3.5 text-purple-700" /> Catat Perawatan Non-Tagihan
+                        </div>
+                        <select value={nursingForm.category} onChange={(e) => setNursingForm({ ...nursingForm, category: e.target.value as typeof nursingForm.category })} className="h-9 w-full rounded-xl border bg-white px-2.5">
+                          <option value="NURSING">Perawatan Kandang / Luka</option>
+                          <option value="FEEDING">Pemberian Pakan / Minum</option>
+                          <option value="VITALS">Cek Suhu &amp; Berat</option>
+                          <option value="FLUID_THERAPY">Pantau Infus</option>
+                        </select>
+                        <input required placeholder="Catatan perawatan yang dikerjakan *" value={nursingForm.instruction} onChange={(e) => setNursingForm({ ...nursingForm, instruction: e.target.value })} className="h-9 w-full rounded-xl border bg-white px-2.5" />
+                        <button type="submit" disabled={sheetBusy} className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-purple-700 font-semibold text-white hover:bg-purple-800 disabled:opacity-60">
+                          {sheetBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Simpan Perawatan
+                        </button>
+                      </form>
+
+                      <div className="space-y-2">
+                        <div className="font-bold text-slate-800">Jadwal MAR &amp; Observasi ({sheetData.inpatientLogs?.length ?? 0})</div>
+                        {(sheetData.inpatientLogs ?? []).map((lg) => (
+                          <div key={lg.id} className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${lg.taskStatus === 'DONE' ? 'bg-emerald-50/40 border-emerald-200' : 'bg-white'}`}>
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-bold uppercase text-purple-800">{CATEGORY_LABELS[lg.category] || lg.category}</div>
+                              <div className="font-bold text-slate-900">{lg.instruction}</div>
+                              <div className="text-[11px] text-slate-500">
+                                {new Date(lg.scheduledAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                                {lg.dosageNotes ? ` • ${lg.dosageNotes}` : ''}
+                              </div>
+                            </div>
+                            {lg.taskStatus === 'PENDING' ? (
+                              <button
+                                type="button"
+                                disabled={busyId === lg.id}
+                                onClick={async () => {
+                                  setBusyId(lg.id);
+                                  try {
+                                    await api.patch(`/appointments/${sheetData.booking.id}/inpatient-logs/${lg.id}`, { taskStatus: 'DONE' });
+                                    await openPatientSheet(sheetData.booking.id, 'mar');
+                                    await loadWorkspace(true);
+                                  } finally {
+                                    setBusyId(null);
+                                  }
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-800"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Selesai
+                              </button>
+                            ) : (
+                              <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">{lg.taskStatus}</span>
+                            )}
+                          </div>
+                        ))}
+                        {(sheetData.inpatientLogs?.length ?? 0) === 0 && (
+                          <div className="rounded-xl border border-dashed p-5 text-center text-slate-400">Belum ada tugas MAR/observasi.</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {sheetTab === 'vitals' && (
+                    <div className="space-y-3.5">
+                      {sheetData.vitals[0] && (
+                        <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-teal-200 bg-teal-50/60 p-3 text-center">
+                          <div>
+                            <div className="text-[10px] text-teal-700">Suhu</div>
+                            <div className="font-bold text-teal-950 tabular-nums">{sheetData.vitals[0].temperatureC !== null ? `${sheetData.vitals[0].temperatureC}°C` : '-'}</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-teal-700">Berat</div>
+                            <div className="font-bold text-teal-950 tabular-nums">{sheetData.vitals[0].weightKg !== null ? `${sheetData.vitals[0].weightKg}kg` : '-'}</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-teal-700">Nadi</div>
+                            <div className="font-bold text-teal-950 tabular-nums">{sheetData.vitals[0].heartRateBpm ?? '-'}</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-teal-700">Napas</div>
+                            <div className="font-bold text-teal-950 tabular-nums">{sheetData.vitals[0].respiratoryRateBpm ?? '-'}</div>
+                          </div>
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          setSheetBusy(true);
+                          setSheetFeedback(null);
+                          try {
+                            await api.post(`/appointments/${sheetData.booking.id}/vitals`, {
+                              temperatureC: vitalForm.temperatureC ? Number(vitalForm.temperatureC) : null,
+                              weightKg: vitalForm.weightKg ? Number(vitalForm.weightKg) : null,
+                              heartRateBpm: vitalForm.heartRateBpm ? Number(vitalForm.heartRateBpm) : null,
+                              respiratoryRateBpm: vitalForm.respiratoryRateBpm ? Number(vitalForm.respiratoryRateBpm) : null,
+                              behavior: vitalForm.behavior || null,
+                            });
+                            setVitalForm({ temperatureC: '', weightKg: '', heartRateBpm: '', respiratoryRateBpm: '', behavior: '' });
+                            await openPatientSheet(sheetData.booking.id, 'vitals');
+                            setSheetFeedback({ kind: 'ok', text: 'Tanda vital berhasil dicatat.' });
+                          } catch (err) {
+                            setSheetFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan tanda vital.' });
+                          } finally {
+                            setSheetBusy(false);
+                          }
+                        }}
+                        className="rounded-2xl border p-3.5 space-y-2.5"
+                      >
+                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                          <HeartPulse className="h-4 w-4 text-teal-700" /> Catat Tanda Vital Cepat
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input type="number" min={10} max={50} step="0.1" onWheel={(ev) => ev.currentTarget.blur()} placeholder="Suhu (°C)" value={vitalForm.temperatureC} onChange={(e) => setVitalForm({ ...vitalForm, temperatureC: e.target.value })} className="h-9 rounded-xl border px-2.5 tabular-nums" />
+                          <input type="number" min={0} step="0.01" onWheel={(ev) => ev.currentTarget.blur()} placeholder="Berat (kg)" value={vitalForm.weightKg} onChange={(e) => setVitalForm({ ...vitalForm, weightKg: e.target.value })} className="h-9 rounded-xl border px-2.5 tabular-nums" />
+                          <input type="number" min={0} onWheel={(ev) => ev.currentTarget.blur()} placeholder="Nadi (BPM)" value={vitalForm.heartRateBpm} onChange={(e) => setVitalForm({ ...vitalForm, heartRateBpm: e.target.value })} className="h-9 rounded-xl border px-2.5 tabular-nums" />
+                          <input type="number" min={0} onWheel={(ev) => ev.currentTarget.blur()} placeholder="Napas (/mnt)" value={vitalForm.respiratoryRateBpm} onChange={(e) => setVitalForm({ ...vitalForm, respiratoryRateBpm: e.target.value })} className="h-9 rounded-xl border px-2.5 tabular-nums" />
+                        </div>
+                        <input placeholder="Perilaku / catatan singkat (mis. Aktif, Mau makan)" value={vitalForm.behavior} onChange={(e) => setVitalForm({ ...vitalForm, behavior: e.target.value })} className="h-9 w-full rounded-xl border px-2.5" />
+                        <button type="submit" disabled={sheetBusy} className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-teal-700 font-semibold text-white hover:bg-teal-800 disabled:opacity-60">
+                          {sheetBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Simpan Tanda Vital
+                        </button>
+                      </form>
+
+                      {sheetData.vitals.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="font-bold text-slate-700">Riwayat Vital Terbaru</div>
+                          {sheetData.vitals.slice(0, 4).map((v) => (
+                            <div key={v.id} className="flex items-center justify-between rounded-xl border bg-slate-50 px-3 py-2 text-[11px]">
+                              <span className="font-semibold text-slate-800">
+                                {v.temperatureC !== null ? `${v.temperatureC}°C` : '-'} • {v.weightKg !== null ? `${v.weightKg}kg` : '-'} {v.behavior ? `• ${v.behavior}` : ''}
+                              </span>
+                              <span className="text-slate-400">{new Date(v.recordedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {sheetTab === 'cage' && (
+                    <div className="space-y-3.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedApptId(sheetData.booking.id);
+                          setSheetApptId(null);
+                          setTab('report');
+                        }}
+                        className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 font-semibold text-white hover:bg-emerald-800 transition"
+                      >
+                        <Camera className="h-4 w-4" /> Buat Laporan &amp; Foto untuk Pemilik
+                      </button>
+
+                      <div className="rounded-2xl border bg-slate-50/70 p-3.5 space-y-1">
+                        <div className="font-bold text-slate-800">Info Medis Singkat</div>
+                        <div className="text-slate-600">Kandang: <strong>{sheetData.booking.facilityName || '-'}</strong></div>
+                        <div className="text-slate-600">Diagnosis: <strong>{sheetData.booking.diagnosisText || '-'}</strong></div>
+                        {sheetData.booking.inpatientAlertFlags && (
+                          <div className="pt-1 text-rose-700 font-bold">Alert: {sheetData.booking.inpatientAlertFlags}</div>
+                        )}
+                      </div>
+
+                      {(board?.cages ?? []).some((c) => c.id !== sheetData.booking.facilityId && c.cageStatus === 'AVAILABLE') ? (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!transferTargetId) return;
+                            setSheetBusy(true);
+                            setSheetFeedback(null);
+                            try {
+                              await api.post(`/appointments/${sheetData.booking.id}/transfer-cage`, {
+                                toFacilityId: transferTargetId,
+                                reason: 'Pemindahan kandang dari PWA Paramedis',
+                                markPreviousSterilization: markSterilOnTransfer,
+                              });
+                              await loadWorkspace(true);
+                              await openPatientSheet(sheetData.booking.id, 'cage');
+                              setSheetFeedback({ kind: 'ok', text: 'Pasien berhasil dipindahkan ke kandang baru.' });
+                            } catch (err) {
+                              setSheetFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Gagal memindahkan kandang.' });
+                            } finally {
+                              setSheetBusy(false);
+                            }
+                          }}
+                          className="rounded-2xl border p-3.5 space-y-2.5"
+                        >
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                            <ArrowRightLeft className="h-4 w-4 text-purple-700" /> Pindah Kandang
+                          </div>
+                          <select value={transferTargetId} onChange={(e) => setTransferTargetId(e.target.value)} className="h-9 w-full rounded-xl border bg-white px-2.5">
+                            {(board?.cages ?? []).filter((c) => c.id !== sheetData.booking.facilityId && c.cageStatus === 'AVAILABLE').map((c) => (
+                              <option key={c.id} value={c.id}>{c.name} ({ZONE_LABELS[c.wardZone] || c.wardZone})</option>
+                            ))}
+                          </select>
+                          <label className="inline-flex items-center gap-2 text-slate-600">
+                            <input type="checkbox" checked={markSterilOnTransfer} onChange={(e) => setMarkSterilOnTransfer(e.target.checked)} />
+                            Tandai kandang lama perlu sterilisasi
+                          </label>
+                          <button type="submit" disabled={sheetBusy} className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-purple-700 font-semibold text-purple-800 hover:bg-purple-50 disabled:opacity-60">
+                            {sheetBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Pindahkan Pasien
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="rounded-xl border border-dashed p-4 text-center text-slate-400">
+                          Tidak ada kandang kosong tersedia untuk pindah kandang.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* MODAL PANDUAN INSTALL PWA */}
-      {installGuideOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 sm:items-center">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 space-y-3 text-xs shadow-xl">
-            <div className="flex items-center justify-between border-b pb-2">
-              <h3 className="text-sm font-bold text-slate-900">Pasang Assya Paramedis di HP</h3>
-              <button type="button" onClick={() => setInstallGuideOpen(false)}><X className="h-4 w-4 text-slate-500" /></button>
-            </div>
-            <div className="space-y-2 text-slate-700">
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="font-bold text-teal-800">Android (Chrome / Brave)</div>
-                <p className="mt-0.5">Ketuk menu ⋮ di pojok kanan atas → pilih <strong>Tambahkan ke Layar utama / Install App</strong>.</p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="font-bold text-teal-800">iPhone (Safari)</div>
-                <p className="mt-0.5">Ketuk ikon <strong>Bagikan (Share)</strong> di bawah layar → pilih <strong>Tambah ke Layar Utama (Add to Home Screen)</strong>.</p>
-              </div>
-            </div>
-            <button type="button" onClick={() => setInstallGuideOpen(false)} className="w-full rounded-xl bg-teal-700 py-2 font-semibold text-white">Mengerti</button>
-          </div>
-        </div>
-      )}
+      <InstallGuideModal open={installGuideOpen} onClose={() => setInstallGuideOpen(false)} />
     </div>
   );
 };

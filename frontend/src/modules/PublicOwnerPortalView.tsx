@@ -3,6 +3,7 @@ import { BedDouble, Bell, Calendar, CheckCheck, ChevronDown, ChevronRight, Exter
 import { PublicSelfRegisterView } from './PublicSelfRegisterView';
 import { DailyReportMediaGallery, type DailyReportMediaItem } from '../components/CameraMultiMediaPicker';
 import { DailyReportFormattedBody, type DailyReportFormattedSection } from '../components/DailyReportFormattedBody';
+import { PageLoadingSpinner } from '../components/LoadingIndicators';
 import { useRealtimePoll } from '../utils/realtimeSync';
 
 interface PublicOwnerPortalViewProps {
@@ -353,13 +354,7 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
   };
 
   if (loading && !clinicInfo && !dashboard) {
-    return (
-      <div className="flex min-h-screen items-center justify-center p-6" style={{ backgroundColor: 'var(--bg-canvas)' }}>
-        <div className="rounded-2xl border bg-white px-6 py-4 text-sm font-semibold text-slate-600 shadow-sm">
-          Memuat Portal Pemilik Hewan...
-        </div>
-      </div>
-    );
+    return <PageLoadingSpinner label="Memuat Portal Pemilik Hewan..." />;
   }
 
   return (

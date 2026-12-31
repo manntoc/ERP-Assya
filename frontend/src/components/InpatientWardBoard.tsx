@@ -83,6 +83,7 @@ export const InpatientWardBoard: React.FC<InpatientWardBoardProps> = ({
   const [zoneFilter, setZoneFilter] = useState<'ALL' | CageCardRow['wardZone']>('ALL');
   const [locFilter, setLocFilter] = useState<string>('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [accruing, setAccruing] = useState(false);
 
   const [addCageOpen, setAddCageOpen] = useState(false);
   const [cageForm, setCageForm] = useState({
@@ -187,16 +188,21 @@ export const InpatientWardBoard: React.FC<InpatientWardBoardProps> = ({
         <div className="flex shrink-0 flex-wrap items-center gap-2 xl:justify-end">
           <button
             type="button"
-            disabled={!liveConnected}
+            disabled={!liveConnected || accruing}
             title="Tagihkan Sewa Kandang Hari Ini"
             onClick={async () => {
-              const res = await api.post<{ appointmentsProcessed: number; daysAdded: number; totalAmountAdded: number }>('/inpatient/accrue-daily-charges');
-              setNotice(`Auto-billing sewa kandang selesai: ${res.appointmentsProcessed} pasien diperiksa, +${res.daysAdded} hari ditambahkan (${fmtIdr(res.totalAmountAdded)}).`);
-              await loadBoard();
+              setAccruing(true);
+              try {
+                const res = await api.post<{ appointmentsProcessed: number; daysAdded: number; totalAmountAdded: number }>('/inpatient/accrue-daily-charges');
+                setNotice(`Auto-billing sewa kandang selesai: ${res.appointmentsProcessed} pasien diperiksa, +${res.daysAdded} hari ditambahkan (${fmtIdr(res.totalAmountAdded)}).`);
+                await loadBoard();
+              } finally {
+                setAccruing(false);
+              }
             }}
             className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl border border-purple-300 bg-purple-50/60 px-3 font-semibold text-purple-800 transition hover:bg-purple-100/70 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Tagih Sewa Hari Ini
+            <RefreshCw className={`h-3.5 w-3.5 ${accruing ? 'animate-spin' : ''}`} /> {accruing ? 'Menagih...' : 'Tagih Sewa Hari Ini'}
           </button>
           <button
             type="button"

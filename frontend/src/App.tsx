@@ -20,7 +20,6 @@ import {
   Package,
   Plus,
   Search,
-  Sparkles,
   Stethoscope,
   Tag,
   Users,
@@ -29,6 +28,7 @@ import {
 } from 'lucide-react';
 import { CommandPalette } from './components/CommandPalette';
 import { DEFAULT_BRANDING } from './components/ClinicLetterhead';
+import { LiveSyncBadge, ModuleSkeleton, PageLoadingSpinner } from './components/LoadingIndicators';
 import { DashboardView } from './modules/DashboardView';
 const CalendarView = lazy(() => import('./modules/CalendarView').then((m) => ({ default: m.CalendarView })));
 const CustomersView = lazy(() => import('./modules/CustomersView').then((m) => ({ default: m.CustomersView })));
@@ -734,7 +734,7 @@ export function App() {
 
   if (routeState.subSection === 'PUBLIC_BOOKING' && routeState.entityId) {
     return (
-      <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Portal Booking Online...</div>}>
+      <Suspense fallback={<PageLoadingSpinner label="Memuat Portal Booking Online..." />}>
         <PublicBookingView slug={routeState.entityId} />
       </Suspense>
     );
@@ -742,7 +742,7 @@ export function App() {
 
   if (routeState.subSection === 'PUBLIC_OWNER_PORTAL' && routeState.entityId) {
     return (
-      <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Portal Pemilik Hewan...</div>}>
+      <Suspense fallback={<PageLoadingSpinner label="Memuat Portal Pemilik Hewan..." />}>
         <PublicOwnerPortalView slug={routeState.entityId} />
       </Suspense>
     );
@@ -750,25 +750,19 @@ export function App() {
 
   if (routeState.subSection === 'PUBLIC_SELF_REGISTER' && routeState.entityId) {
     return (
-      <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Formulir Pendaftaran Pasien...</div>}>
+      <Suspense fallback={<PageLoadingSpinner label="Memuat Formulir Pendaftaran Pasien..." />}>
         <PublicSelfRegisterView slug={routeState.entityId} />
       </Suspense>
     );
   }
 
   if (authChecking) {
-    return (
-      <div className="flex min-h-screen items-center justify-center p-6" style={{ backgroundColor: 'var(--bg-canvas)' }}>
-        <div className="rounded-2xl border bg-white px-6 py-4 text-sm font-semibold text-slate-600 shadow-sm">
-          Memuat sesi AssyaVetClinic...
-        </div>
-      </div>
-    );
+    return <PageLoadingSpinner label="Memuat sesi AssyaVetClinic..." />;
   }
 
   if (routeState.subSection === 'PARAMEDIC_PWA' || (liveConnected && session?.isParamedic)) {
     return (
-      <Suspense fallback={<div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-500">Memuat Assya Paramedis PWA...</div>}>
+      <Suspense fallback={<PageLoadingSpinner label="Memuat Assya Paramedis PWA..." />}>
         <ParamedicPwaView
           liveConnected={liveConnected}
           session={session}
@@ -868,11 +862,7 @@ export function App() {
           >
             <Search className="h-4 w-4" />
           </button>
-          <span className="hidden items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex" style={liveConnected ? { backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success-fg)' } : { backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>
-            <Sparkles className="h-3 w-3 shrink-0" />
-            <span className="xl:hidden">{liveConnected ? 'Live' : 'Pratinjau'}</span>
-            <span className="hidden xl:inline">{liveConnected ? 'API Live • Real-Time' : 'Mode Pratinjau'}</span>
-          </span>
+          <LiveSyncBadge liveConnected={liveConnected} />
           <div className="relative">
             <button
               type="button"
@@ -1091,7 +1081,7 @@ export function App() {
         </aside>
 
         <main className="min-w-0 flex-1 p-3 sm:p-5 lg:p-8">
-          <Suspense fallback={<div className="rounded-2xl border bg-white p-8 text-center text-xs text-slate-500">Memuat modul...</div>}>
+          <Suspense fallback={<ModuleSkeleton label="Memuat modul..." />}>
           {activeNav === 'dashboard' && <DashboardView data={dashboard} appointments={appointments} liveConnected={liveConnected} onNavigate={navigateTo} />}
           {activeNav === 'calendar' && (
             <CalendarView

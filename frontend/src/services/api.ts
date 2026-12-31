@@ -22,6 +22,27 @@ class ApiClient {
   private accessToken: string | null = typeof window !== 'undefined' ? window.sessionStorage.getItem(TOKEN_KEY) : null;
   private refreshToken: string | null = typeof window !== 'undefined' ? window.sessionStorage.getItem(REFRESH_KEY) : null;
   private refreshPromise: Promise<boolean> | null = null;
+  private pendingCount = 0;
+  private pendingListeners = new Set<() => void>();
+
+  subscribePending = (listener: () => void): (() => void) => {
+    this.pendingListeners.add(listener);
+    return () => {
+      this.pendingListeners.delete(listener);
+    };
+  };
+
+  getPendingCount = (): number => this.pendingCount;
+
+  private beginPending() {
+    this.pendingCount += 1;
+    this.pendingListeners.forEach((fn) => fn());
+  }
+
+  private endPending() {
+    this.pendingCount = Math.max(0, this.pendingCount - 1);
+    this.pendingListeners.forEach((fn) => fn());
+  }
 
   setToken(token: string | null, nextRefreshToken?: string | null) {
     this.accessToken = token;
@@ -99,25 +120,30 @@ class ApiClient {
   }
 
   async downloadBlob(path: string, filename: string, retried = false): Promise<void> {
-    const headers: Record<string, string> = {};
-    if (this.accessToken) {
-      headers.Authorization = `Bearer ${this.accessToken}`;
+    if (!retried) this.beginPending();
+    try {
+      const headers: Record<string, string> = {};
+      if (this.accessToken) {
+        headers.Authorization = `Bearer ${this.accessToken}`;
+      }
+      const res = await fetch(`${API_BASE}${path}`, { headers, credentials: 'include' });
+      if (res.status === 401 && !retried && await this.tryRefresh()) {
+        return await this.downloadBlob(path, filename, true);
+      }
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      if (!retried) this.endPending();
     }
-    const res = await fetch(`${API_BASE}${path}`, { headers, credentials: 'include' });
-    if (res.status === 401 && !retried && await this.tryRefresh()) {
-      return this.downloadBlob(path, filename, true);
-    }
-    if (!res.ok) {
-      const json = await res.json().catch(() => ({}));
-      throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
   }
 
   async put<T>(path: string, body?: unknown): Promise<T> {
@@ -133,56 +159,66 @@ class ApiClient {
   }
 
   async upload<T>(path: string, formData: FormData, retried = false): Promise<T> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (this.accessToken) {
-      headers.Authorization = `Bearer ${this.accessToken}`;
+    if (!retried) this.beginPending();
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (this.accessToken) {
+        headers.Authorization = `Bearer ${this.accessToken}`;
+      }
+      const res = await fetch(`${API_BASE}${path}`, {
+        method: 'POST',
+        headers,
+        body: formData,
+        credentials: 'include',
+      });
+      if (res.status === 401 && !retried && await this.tryRefresh()) {
+        return await this.upload<T>(path, formData, true);
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
+      }
+      emitRealtimeMutation(path);
+      return json.data as T;
+    } finally {
+      if (!retried) this.endPending();
     }
-    const res = await fetch(`${API_BASE}${path}`, {
-      method: 'POST',
-      headers,
-      body: formData,
-      credentials: 'include',
-    });
-    if (res.status === 401 && !retried && await this.tryRefresh()) {
-      return this.upload<T>(path, formData, true);
-    }
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
-    }
-    emitRealtimeMutation(path);
-    return json.data as T;
   }
 
   private async request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      ...(init?.headers as Record<string, string> | undefined),
-    };
-    if (this.accessToken) {
-      headers.Authorization = `Bearer ${this.accessToken}`;
-    }
+    if (!retried) this.beginPending();
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(init?.headers as Record<string, string> | undefined),
+      };
+      if (this.accessToken) {
+        headers.Authorization = `Bearer ${this.accessToken}`;
+      }
 
-    const res = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      headers,
-      credentials: 'include',
-    });
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...init,
+        headers,
+        credentials: 'include',
+      });
 
-    if (res.status === 401 && !retried && await this.tryRefresh()) {
-      return this.request<T>(path, init, true);
-    }
+      if (res.status === 401 && !retried && await this.tryRefresh()) {
+        return await this.request<T>(path, init, true);
+      }
 
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
+      }
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method !== 'GET' && !path.startsWith('/auth/') && !path.endsWith('/reveal-cost')) {
+        emitRealtimeMutation(path);
+      }
+      return json.data as T;
+    } finally {
+      if (!retried) this.endPending();
     }
-    const method = (init?.method || 'GET').toUpperCase();
-    if (method !== 'GET' && !path.startsWith('/auth/') && !path.endsWith('/reveal-cost')) {
-      emitRealtimeMutation(path);
-    }
-    return json.data as T;
   }
 
   async login(tenantCode: string, identifier: string, password: string) {

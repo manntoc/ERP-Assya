@@ -12,6 +12,7 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
+import { PageLoadingSpinner } from '../components/LoadingIndicators';
 import { emitRealtimeMutation } from '../utils/realtimeSync';
 
 interface PublicSelfRegisterViewProps {
@@ -238,13 +239,7 @@ export const PublicSelfRegisterView: React.FC<PublicSelfRegisterViewProps> = ({
   };
 
   if (loading) {
-    return (
-      <div className={embedded ? 'p-4 text-center text-xs text-slate-500' : 'flex min-h-screen items-center justify-center p-6'} style={embedded ? undefined : { backgroundColor: 'var(--bg-canvas)' }}>
-        <div className="rounded-2xl border bg-white px-6 py-4 text-sm font-semibold text-slate-600 shadow-sm">
-          Memuat Formulir Pendaftaran Pasien Baru...
-        </div>
-      </div>
-    );
+    return <PageLoadingSpinner label="Memuat Formulir Pendaftaran Pasien Baru..." compact={embedded} />;
   }
 
   if (loadError || !meta) {

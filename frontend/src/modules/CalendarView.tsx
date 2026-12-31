@@ -38,7 +38,6 @@ import {
   Send,
   ShieldAlert,
   ShoppingBag,
-  Sparkles,
   Stethoscope,
   Syringe,
   TableProperties,
@@ -1036,7 +1035,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
 
           {pqTab === 'INPATIENT' ? (
-            <div className="overflow-x-auto rounded-2xl border bg-white" style={{ borderColor: 'var(--border-default)' }}>
+            <div className={`overflow-x-auto rounded-2xl border bg-white ${pqItems.length > 0 ? 'pb-12 -mb-8' : ''}`} style={{ borderColor: 'var(--border-default)' }}>
               <table className="w-full text-left text-sm">
                 <thead className="border-b text-xs uppercase text-slate-500" style={{ backgroundColor: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
                   <tr><th className="px-4 py-3">Inap</th><th className="px-4 py-3">Hari</th><th className="px-4 py-3">Klien &amp; Pasien</th><th className="px-4 py-3">Fasilitas Admisi</th><th className="px-4 py-3">Dokter Utama</th><th className="px-4 py-3">Diagnosis</th><th className="px-4 py-3">Perawatan</th><th className="px-4 py-3 text-right">Aksi</th></tr>
@@ -1061,9 +1060,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <td className="px-4 py-3 text-xs text-slate-600">{row.inpatientDiagnosis || '-'}</td>
                       <td className="px-4 py-3 text-xs text-slate-600">{row.inpatientTreatment || '-'}</td>
                       <td className="px-4 py-3 text-right">
-                        <div className="inline-flex gap-1">
+                        <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50/90 p-0.5">
                           <button
                             type="button"
+                            aria-label="Paket Pulang"
+                            title="Paket Pulang • Resume & pulangkan pasien"
                             onClick={() =>
                               setDischargeModalTarget({
                                 bookingId: row.id,
@@ -1075,13 +1076,60 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 existingSummary: null,
                               })
                             }
-                            className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                            className="group relative inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-700 text-white shadow-2xs transition hover:bg-emerald-800"
                           >
-                            Paket Pulang
+                            <FileCheck2 className="h-4 w-4" />
+                            <span className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-left text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
+                              <span className="font-bold text-emerald-300">Paket Pulang</span>
+                              <span className="mx-1 text-slate-400">•</span>
+                              <span>Resume &amp; pulangkan</span>
+                            </span>
                           </button>
-                          <button type="button" onClick={() => openEditFromQueueRow(row)} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">Edit Booking</button>
-                          <button type="button" onClick={() => { setInpatientModal(row); setInpForm({ facilityId: row.facilityId ?? '', leadDoctorId: row.leadDoctorId ?? row.staffId ?? '', inpatientDiagnosis: row.inpatientDiagnosis ?? '', inpatientTreatment: row.inpatientTreatment ?? '' }); }} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-purple-700 hover:bg-purple-50">Edit Inap</button>
-                          <button type="button" onClick={() => void handleQueueTransition(row.id, 'RETURN_ARRIVED')} className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-amber-700">Ke Kedatangan</button>
+
+                          <button
+                            type="button"
+                            aria-label="Edit Booking"
+                            title="Edit Booking • Jadwal, layanan & catatan"
+                            onClick={() => openEditFromQueueRow(row)}
+                            className="group relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-white hover:text-slate-900 hover:shadow-2xs"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-left text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
+                              <span className="font-bold">Edit Booking</span>
+                              <span className="mx-1 text-slate-400">•</span>
+                              <span>Jadwal &amp; servis</span>
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-label="Edit Inap"
+                            title="Edit Inap • Kandang, dokter & diagnosis"
+                            onClick={() => { setInpatientModal(row); setInpForm({ facilityId: row.facilityId ?? '', leadDoctorId: row.leadDoctorId ?? row.staffId ?? '', inpatientDiagnosis: row.inpatientDiagnosis ?? '', inpatientTreatment: row.inpatientTreatment ?? '' }); }}
+                            className="group relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-purple-700 transition hover:bg-purple-50 hover:text-purple-900 hover:shadow-2xs"
+                          >
+                            <BedDouble className="h-3.5 w-3.5" />
+                            <span className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-left text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
+                              <span className="font-bold text-purple-300">Edit Inap</span>
+                              <span className="mx-1 text-slate-400">•</span>
+                              <span>Kandang &amp; diagnosis</span>
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-label="Ke Kedatangan"
+                            title="Ke Kedatangan • Kembalikan ke antrean"
+                            onClick={() => void handleQueueTransition(row.id, 'RETURN_ARRIVED')}
+                            className="group relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-amber-700 transition hover:bg-amber-50 hover:text-amber-900 hover:shadow-2xs"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-left text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
+                              <span className="font-bold text-amber-300">Ke Kedatangan</span>
+                              <span className="mx-1 text-slate-400">•</span>
+                              <span>Kembali ke antrean</span>
+                            </span>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -2041,19 +2089,28 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <div className="space-y-4 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50/70 p-3.5">
                       <div>
-                        <div className="font-bold text-sm text-purple-950 flex items-center gap-1.5"><BedDouble className="h-4 w-4 text-purple-700" /> Lembar Observasi, Auto-Billing Kandang &amp; Stok FEFO</div>
-                        <div className="text-purple-800">Kandang: <strong>{overviewData.booking.facilityName}</strong> {overviewData.booking.cageBilledThroughDate ? `(Sewa tertagih s/d ${overviewData.booking.cageBilledThroughDate})` : ''}</div>
+                        <div className="font-bold text-sm text-purple-950 flex items-center gap-1.5"><BedDouble className="h-4 w-4 text-purple-700" /> Observasi Rawat Inap</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-purple-800">
+                          <span>Kandang: <strong>{overviewData.booking.facilityName}</strong></span>
+                          {overviewData.booking.cageBilledThroughDate && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-white/80 px-1.5 py-0.5 text-[11px] font-medium text-purple-700 border border-purple-200">
+                              <Clock className="h-3 w-3" /> Sewa s/d {overviewData.booking.cageBilledThroughDate}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
+                          title="Kalkulator Infus, Kalori & Dosis"
                           onClick={() => setShowCalculators((prev) => !prev)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1 font-semibold ${showCalculators ? 'border-teal-700 bg-teal-700 text-white' : 'border-teal-300 bg-white text-teal-800 hover:bg-teal-50'}`}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold transition ${showCalculators ? 'border-teal-700 bg-teal-700 text-white' : 'border-teal-300 bg-white text-teal-800 hover:bg-teal-50'}`}
                         >
-                          <Calculator className="h-3.5 w-3.5" /> Kalkulator Infus/Kalori/Dosis
+                          <Calculator className="h-3.5 w-3.5" /> Kalkulator
                         </button>
                         <button
                           type="button"
+                          title={overviewData.dischargeSummary ? 'Lihat Resume Pulang' : 'Paket Pulang & Resume Medis'}
                           onClick={() =>
                             setDischargeModalTarget({
                               bookingId: overviewData.booking.id,
@@ -2065,22 +2122,26 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               existingSummary: overviewData.dischargeSummary ?? null,
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white hover:bg-emerald-800"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-800 transition"
                         >
-                          <FileCheck2 className="h-3.5 w-3.5" /> {overviewData.dischargeSummary ? 'Lihat Resume Pulang' : 'Paket Pulang & Resume'}
+                          <FileCheck2 className="h-3.5 w-3.5" /> {overviewData.dischargeSummary ? 'Resume Pulang' : 'Paket Pulang'}
                         </button>
                         <button
                           type="button"
+                          title="Tagihkan Sewa Kandang Hari Ini"
                           onClick={async () => {
                             await api.post(`/appointments/${overviewData.booking.id}/accrue-cage-charges`);
                             await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
                           }}
-                          className="rounded-lg bg-purple-700 px-3 py-1 font-semibold text-white hover:bg-purple-800"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-purple-700 px-2.5 py-1.5 font-semibold text-white hover:bg-purple-800 transition"
                         >
-                          + Tagihkan Sewa Kandang Hari Ini
+                          <ReceiptText className="h-3.5 w-3.5" /> Tagih Kandang
                         </button>
-                        <span className="rounded-full bg-white px-3 py-1 font-bold text-purple-900 border border-purple-200">
-                          Selesai: {(overviewData.inpatientLogs ?? []).filter((l) => l.taskStatus === 'DONE').length} / {(overviewData.inpatientLogs ?? []).length}
+                        <span
+                          title="Progres tugas observasi selesai"
+                          className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 font-bold text-purple-900 border border-purple-200 tabular-nums"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5 text-purple-700" /> {(overviewData.inpatientLogs ?? []).filter((l) => l.taskStatus === 'DONE').length}/{(overviewData.inpatientLogs ?? []).length}
                         </span>
                       </div>
                     </div>
@@ -2112,15 +2173,27 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     {overviewData.depositAlert && (
                       <div className={`rounded-xl border p-3.5 space-y-2.5 ${overviewData.depositAlert.alertLevel !== 'SAFE' ? 'border-rose-300 bg-rose-50/80 text-rose-950' : 'border-emerald-200 bg-emerald-50/60 text-emerald-950'}`}>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="font-bold text-sm flex items-center gap-1.5">
-                            <Wallet className="h-4 w-4" />
-                            Tagihan Berjalan: Rp {overviewData.depositAlert.runningBill.toLocaleString('id-ID')} • Deposit: Rp {overviewData.depositAlert.depositBalance.toLocaleString('id-ID')}
-                            {overviewData.depositAlert.estimatedCostCeiling ? ` • Plafon: Rp ${overviewData.depositAlert.estimatedCostCeiling.toLocaleString('id-ID')}` : ''}
+                          <div className="font-bold text-sm flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Wallet className="h-4 w-4 shrink-0" />
+                              Tagihan: Rp {overviewData.depositAlert.runningBill.toLocaleString('id-ID')}
+                            </span>
+                            <span className="text-slate-400">•</span>
+                            <span>Deposit: Rp {overviewData.depositAlert.depositBalance.toLocaleString('id-ID')}</span>
+                            {overviewData.depositAlert.estimatedCostCeiling ? (
+                              <>
+                                <span className="text-slate-400">•</span>
+                                <span>Plafon: Rp {overviewData.depositAlert.estimatedCostCeiling.toLocaleString('id-ID')}</span>
+                              </>
+                            ) : null}
                           </div>
                           <div className="flex items-center gap-2">
-                            <button type="button" onClick={() => setDepositModalOpen(true)} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">+ Top-Up Deposit</button>
+                            <button type="button" title="Top-Up Deposit" onClick={() => setDepositModalOpen(true)} className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-800 transition">
+                              <Plus className="h-3.5 w-3.5" /> Top-Up
+                            </button>
                             <button
                               type="button"
+                              title="Kirim Info Tagihan & Deposit via WhatsApp"
                               onClick={async () => {
                                 await api.post('/messages/threads', {
                                   category: 'CUSTOMER',
@@ -2131,9 +2204,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 });
                                 await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
                               }}
-                              className="rounded-lg border border-slate-700 bg-white px-3 py-1 font-semibold text-slate-800"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-800 hover:bg-slate-50 transition"
                             >
-                              Kirim Info Biaya via WA
+                              <Send className="h-3.5 w-3.5 text-emerald-700" /> Kirim WA
                             </button>
                           </div>
                         </div>
@@ -2148,9 +2221,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           }}
                           className="grid grid-cols-1 gap-2 sm:grid-cols-3 pt-1"
                         >
-                          <input placeholder="Tag Alert (mis. INFECTIOUS,CRITICAL,OXYGEN)" value={alertFlagsInput} onChange={(e) => setAlertFlagsInput(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5 text-slate-800" />
-                          <input type="number" min={0} placeholder="Plafon Estimasi Biaya (Rp)" value={costCeilingInput} onChange={(e) => setCostCeilingInput(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5 text-slate-800 tabular-nums" />
-                          <button type="submit" className="rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-white">Simpan Alert &amp; Plafon Biaya</button>
+                          <input placeholder="Tag alert (mis. INFECTIOUS, OXYGEN)" value={alertFlagsInput} onChange={(e) => setAlertFlagsInput(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5 text-slate-800" />
+                          <input type="number" min={0} placeholder="Plafon biaya (Rp)" value={costCeilingInput} onChange={(e) => setCostCeilingInput(e.target.value)} className="rounded-lg border bg-white px-2.5 py-1.5 text-slate-800 tabular-nums" />
+                          <button type="submit" title="Simpan Alert & Plafon Biaya" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-white hover:bg-slate-900 transition">
+                            <ShieldAlert className="h-3.5 w-3.5" /> Simpan Alert
+                          </button>
                         </form>
                       </div>
                     )}
@@ -2179,7 +2254,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       }}
                       className="rounded-xl border p-4 space-y-2.5"
                     >
-                      <h3 className="font-bold text-sm">+ Tambah Tugas Perawatan / Obat (Korelasi Stok &amp; Tagihan Otomatis)</h3>
+                      <h3 className="font-bold text-sm flex items-center gap-1.5 text-slate-900">
+                        <Syringe className="h-4 w-4 text-purple-700" /> Tugas Perawatan &amp; Obat
+                      </h3>
                       {obsError && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{obsError}</div>}
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                         <select value={obsForm.category} onChange={(e) => setObsForm({ ...obsForm, category: e.target.value as typeof obsForm.category })} className="rounded-lg border px-2.5 py-1.5">
@@ -2201,8 +2278,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         </select>
                         <input placeholder="Urin / Feses (mis. Normal / Diare)" value={obsForm.eliminationNotes} onChange={(e) => setObsForm({ ...obsForm, eliminationNotes: e.target.value })} className="rounded-lg border px-2.5 py-1.5" />
                         <select value={obsForm.taskStatus} onChange={(e) => setObsForm({ ...obsForm, taskStatus: e.target.value as typeof obsForm.taskStatus })} className="rounded-lg border px-2.5 py-1.5">
-                          <option value="PENDING">Status: Jadwalkan (PENDING)</option>
-                          <option value="DONE">Status: Sudah Dikerjakan (DONE)</option>
+                          <option value="PENDING">Jadwalkan (PENDING)</option>
+                          <option value="DONE">Selesai (DONE)</option>
                         </select>
                         <select
                           value={obsForm.billableKind}
@@ -2218,9 +2295,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           }}
                           className="rounded-lg border bg-teal-50/50 px-2.5 py-1.5 font-semibold"
                         >
-                          <option value="">Tanpa Item Tagihan / Stok</option>
-                          <option value="PRODUCT">Tautkan Produk/Obat (Auto-Tagih &amp; Potong Stok FEFO)</option>
-                          <option value="SERVICE">Tautkan Tindakan Servis (Auto-Tagih)</option>
+                          <option value="">Tanpa Tagihan</option>
+                          <option value="PRODUCT">Produk / Obat (FEFO)</option>
+                          <option value="SERVICE">Tindakan / Servis</option>
                         </select>
                         {obsForm.billableKind === 'PRODUCT' && (
                           <select
@@ -2260,7 +2337,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           </div>
                         )}
                       </div>
-                      <button type="submit" className="rounded-lg bg-purple-700 px-4 py-1.5 font-semibold text-white">Simpan ke Lembar Observasi</button>
+                      <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-1.5 font-semibold text-white hover:bg-purple-800 transition">
+                        <Plus className="h-3.5 w-3.5" /> Simpan Tugas
+                      </button>
                     </form>
 
                     {(overviewData.inpatientLogs ?? []).some((l) => l.temperatureC !== null || l.weightKg !== null) && (
@@ -2289,7 +2368,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               {lg.dosageNotes && <span className="text-slate-500">({lg.dosageNotes})</span>}
                               {(lg.productName || lg.serviceName) && (
                                 <span className="rounded bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-900">
-                                  {lg.productName || lg.serviceName} &times;{lg.billableQty ?? 1} {lg.billedCartItemId ? '• Sudah Masuk Tagihan & Stok' : '• Auto-Tagih Saat Selesai'}
+                                  {lg.productName || lg.serviceName} &times;{lg.billableQty ?? 1} • {lg.billedCartItemId ? 'Tertagih' : 'Auto-Tagih'}
                                 </span>
                               )}
                             </div>
@@ -2304,12 +2383,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           </div>
                           <div className="flex items-center gap-1.5">
                             {lg.taskStatus !== 'DONE' && (
-                              <button type="button" onClick={async () => { await api.patch(`/appointments/${overviewData.booking.id}/inpatient-logs/${lg.id}`, { taskStatus: 'DONE' }); await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false); }} className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white">
-                                Checklist Selesai
+                              <button type="button" title="Tandai tugas selesai" onClick={async () => { await api.patch(`/appointments/${overviewData.booking.id}/inpatient-logs/${lg.id}`, { taskStatus: 'DONE' }); await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false); }} className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 font-semibold text-white hover:bg-emerald-800 transition">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Selesai
                               </button>
                             )}
                             <StatusPill status={lg.taskStatus === 'DONE' ? 'ACTIVE' : 'PENDING'} customLabel={lg.taskStatus} />
-                            <button type="button" onClick={async () => { await api.delete(`/appointments/${overviewData.booking.id}/inpatient-logs/${lg.id}`); await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false); }} className="rounded p-1 text-rose-600 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5" /></button>
+                            <button type="button" title="Hapus tugas" onClick={async () => { await api.delete(`/appointments/${overviewData.booking.id}/inpatient-logs/${lg.id}`); await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false); }} className="rounded p-1 text-rose-600 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5" /></button>
                           </div>
                         </div>
                       ))}
@@ -2334,14 +2413,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <div className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-bold text-sm text-indigo-950 flex items-center gap-1.5">
-                          <Sparkles className="h-4 w-4 text-indigo-700" /> Standing Orders / Jadwal Terapi Berulang (MAR) ({overviewData.standingOrders?.length ?? 0})
+                          <Repeat className="h-4 w-4 text-indigo-700" /> Jadwal Terapi MAR ({overviewData.standingOrders?.length ?? 0})
                         </div>
                         <button
                           type="button"
+                          title={showStandingForm ? 'Tutup Form Jadwal MAR' : 'Buat Jadwal Terapi Berulang (MAR)'}
                           onClick={() => setShowStandingForm((p) => !p)}
-                          className="rounded-lg bg-indigo-700 px-3 py-1 font-semibold text-white hover:bg-indigo-800"
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-700 px-2.5 py-1.5 font-semibold text-white hover:bg-indigo-800 transition"
                         >
-                          {showStandingForm ? 'Tutup Form Jadwal' : '+ Buat Jadwal Terapi Berulang'}
+                          {showStandingForm ? <><X className="h-3.5 w-3.5" /> Tutup</> : <><Plus className="h-3.5 w-3.5" /> Jadwal MAR</>}
                         </button>
                       </div>
 
@@ -2443,7 +2523,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             </select>
                           )}
                           <div className="sm:col-span-4 flex justify-end">
-                            <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-1.5 font-semibold text-white">Generate Slot Jadwal MAR</button>
+                            <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-700 px-3.5 py-1.5 font-semibold text-white hover:bg-indigo-800 transition">
+                              <CalendarPlus className="h-3.5 w-3.5" /> Buat Jadwal
+                            </button>
                           </div>
                         </form>
                       )}
@@ -2461,20 +2543,21 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               {so.status === 'ACTIVE' && (
                                 <button
                                   type="button"
+                                  title="Hentikan jadwal berulang"
                                   onClick={async () => {
                                     await api.post(`/appointments/${overviewData.booking.id}/standing-orders/${so.id}/stop`, {});
                                     await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
                                   }}
-                                  className="rounded-lg border border-rose-300 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 transition"
                                 >
-                                  Hentikan Jadwal
+                                  <X className="h-3 w-3" /> Hentikan
                                 </button>
                               )}
                             </div>
                           </div>
                         ))}
                         {(overviewData.standingOrders?.length ?? 0) === 0 && (
-                          <div className="text-slate-500">Belum ada Standing Order berulang. Klik &ldquo;+ Buat Jadwal Terapi Berulang&rdquo; untuk membuat slot MAR otomatis.</div>
+                          <div className="text-slate-500">Belum ada jadwal terapi MAR berulang.</div>
                         )}
                       </div>
                     </div>
@@ -2482,7 +2565,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     {/* OPERAN SHIFT SBAR + LAPORAN HARIAN PEMILIK WA 1-KLIK */}
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       <div className="rounded-xl border p-4 space-y-3">
-                        <h3 className="font-bold text-sm text-slate-900">Operan Shift Klinis (SBAR)</h3>
+                        <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
+                          <ArrowLeftRight className="h-4 w-4 text-slate-700" /> Operan Shift (SBAR)
+                        </h3>
                         <form
                           onSubmit={async (e) => {
                             e.preventDefault();
@@ -2501,7 +2586,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           <input placeholder="B — Riwayat / latar belakang" value={handoverForm.background} onChange={(e) => setHandoverForm({ ...handoverForm, background: e.target.value })} className="w-full rounded-lg border px-2.5 py-1.5" />
                           <input placeholder="A — Asesmen dokter / perawat" value={handoverForm.assessment} onChange={(e) => setHandoverForm({ ...handoverForm, assessment: e.target.value })} className="w-full rounded-lg border px-2.5 py-1.5" />
                           <textarea required rows={2} placeholder="R — Rekomendasi / fokus untuk shift berikutnya *" value={handoverForm.recommendation} onChange={(e) => setHandoverForm({ ...handoverForm, recommendation: e.target.value })} className="w-full rounded-lg border px-2.5 py-1.5" />
-                          <button type="submit" className="w-full rounded-lg bg-slate-800 py-1.5 font-semibold text-white">Simpan Catatan Operan Shift</button>
+                          <button type="submit" className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 py-1.5 font-semibold text-white hover:bg-slate-900 transition">
+                            <ClipboardCheck className="h-3.5 w-3.5" /> Simpan SBAR
+                          </button>
                         </form>
                         <div className="space-y-2 max-h-56 overflow-y-auto">
                           {(overviewData.shiftHandovers ?? []).map((sh) => (
@@ -2515,13 +2602,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 ) : (
                                   <button
                                     type="button"
+                                    title="Konfirmasi terima operan shift"
                                     onClick={async () => {
                                       await api.post(`/appointments/${overviewData.booking.id}/shift-handovers/${sh.id}/ack`, {});
                                       await openBookingOverview(overviewData.booking.id, 'inpatientSheet', false);
                                     }}
-                                    className="rounded bg-teal-700 px-2 py-0.5 text-[10px] font-semibold text-white"
+                                    className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-teal-800 transition"
                                   >
-                                    Konfirmasi Terima Shift
+                                    <UserCheck className="h-3 w-3" /> Terima Shift
                                   </button>
                                 )}
                               </div>
@@ -2536,7 +2624,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50/20 p-4 space-y-3">
                         <h3 className="font-bold text-sm text-emerald-950 flex items-center gap-1.5">
-                          <MessageSquareHeart className="h-4 w-4 text-emerald-700" /> Laporan Harian Pemilik &amp; Kirim WA 1-Klik
+                          <MessageSquareHeart className="h-4 w-4 text-emerald-700" /> Laporan Harian Pemilik
                         </h3>
                         <form
                           onSubmit={async (e) => {
@@ -2634,8 +2722,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={dailyForm.sendWhatsApp} onChange={(e) => setDailyForm({ ...dailyForm, sendWhatsApp: e.target.checked })} /> Kirim WA</label>
                             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={dailyForm.includeRunningBill} onChange={(e) => setDailyForm({ ...dailyForm, includeRunningBill: e.target.checked })} /> Lampirkan Tagihan</label>
                           </div>
-                          <button type="submit" disabled={dailySubmitting} className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 py-1.5 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">
-                            <Send className="h-3.5 w-3.5" /> {dailySubmitting ? 'Menyimpan...' : 'Simpan & Kirim Update ke Pemilik (Portal + WA)'}
+                          <button type="submit" disabled={dailySubmitting} className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 py-1.5 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 transition">
+                            <Send className="h-3.5 w-3.5" /> {dailySubmitting ? 'Mengirim...' : 'Simpan & Kirim'}
                           </button>
                         </form>
                         {(overviewData.dailyReports?.length ?? 0) > 0 && (() => {
@@ -2651,7 +2739,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-950">
                                     <History className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-                                    <span>Histori Pembuatan Laporan ({reportsList.length})</span>
+                                    <span>Histori Laporan ({reportsList.length})</span>
                                   </div>
                                   {!dailyHistoryOpen && latestDr && (
                                     <div className="mt-0.5 truncate text-[11px] text-emerald-900/75">

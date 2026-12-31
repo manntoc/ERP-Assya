@@ -157,16 +157,22 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
   const [resetPwMsg, setResetPwMsg] = useState<string | null>(null);
   const [auditModule, setAuditModule] = useState('');
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditLoading, setAuditLoading] = useState(false);
   const [securityMsg, setSecurityMsg] = useState<string | null>(null);
 
   const loadAuditLogs = async (mod = auditModule, q = auditSearch) => {
     if (!liveConnected) return;
-    const params = new URLSearchParams();
-    if (mod) params.set('moduleKey', mod);
-    if (q.trim()) params.set('search', q.trim());
-    const qs = params.toString() ? `?${params.toString()}` : '';
-    const logs = await api.get<AuditLogRow[]>(`/audit-logs${qs}`);
-    setAuditLogs(logs);
+    setAuditLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (mod) params.set('moduleKey', mod);
+      if (q.trim()) params.set('search', q.trim());
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      const logs = await api.get<AuditLogRow[]>(`/audit-logs${qs}`);
+      setAuditLogs(logs);
+    } finally {
+      setAuditLoading(false);
+    }
   };
 
   const loadSubmodules = async (listsOnly = false) => {
@@ -748,8 +754,8 @@ export const StaffView: React.FC<StaffViewProps> = ({ staffList, locations, serv
                 onChange={(e) => setAuditSearch(e.target.value)}
                 className="rounded-xl border px-3 py-1.5 text-xs"
               />
-              <button type="button" onClick={() => void loadAuditLogs(auditModule, auditSearch)} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50">
-                <RefreshCw className="h-3.5 w-3.5" /> Filter
+              <button type="button" onClick={() => void loadAuditLogs(auditModule, auditSearch)} disabled={auditLoading} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+                <RefreshCw className={`h-3.5 w-3.5 ${auditLoading ? 'animate-spin text-teal-700' : ''}`} /> Filter
               </button>
             </div>
             <button
