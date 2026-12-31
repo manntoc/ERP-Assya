@@ -1,6 +1,8 @@
 <?php
 
+use App\Domains\INT\Services\MediaStorageService;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 $serveSpa = static function () {
@@ -18,9 +20,25 @@ $serveSpa = static function () {
 
 Route::get('/', $serveSpa);
 
-// Fallback aman untuk berkas /storage/* pada shared hosting yang menonaktifkan symlink()
-Route::get('/storage/{path}', function (string $path): BinaryFileResponse|\Illuminate\Http\Response {
-    $baseDir = realpath(storage_path('app/public'));
+// Fallback aman untuk berkas /storage/* + wajib signed URL untuk berkas klinis/kartu sensitif
+Route::get('/storage/{path}', function (string $path): BinaryFileResponse|\Illuminate\Http\JsonResponse {
+    $relPath = ltrim(str_replace('\\', '/', $path), '/');
+    if (MediaStorageService::isSensitiveStoragePath($relPath)) {
+        $expires = request()->query('expires');
+        $signature = request()->query('signature');
+        if (! MediaStorageService::verifySignedStoragePath(
+            $relPath,
+            is_string($expires) ? $expires : null,
+            is_string($signature) ? $signature : null,
+        )) {
+            return response()->json([
+                'success' => false,
+                'error' => ['code' => 'LINK_EXPIRED_OR_INVALID', 'message' => 'Tautan media tidak valid atau telah kedaluwarsa.'],
+            ], 403);
+        }
+    }
+
+    $baseDir = realpath(Storage::disk('public')->path(''));
     $target = $baseDir ? realpath($baseDir . DIRECTORY_SEPARATOR . ltrim($path, '/\\')) : false;
 
     if (! $baseDir || ! $target || ! str_starts_with($target, $baseDir . DIRECTORY_SEPARATOR) || ! is_file($target)) {

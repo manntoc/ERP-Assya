@@ -1046,14 +1046,14 @@ class CalendarController extends Controller
             ->where('channel', 'WHATSAPP')
             ->first();
 
-        if (! empty($channelCfg?->webhook_secret)) {
-            $providedSecret = (string) ($request->header('X-Webhook-Secret')
-                ?: $request->query('secret')
-                ?: $request->input('secret', ''));
+        if (empty($channelCfg?->webhook_secret)) {
+            return response()->json(['success' => false, 'error' => ['code' => 'WEBHOOK_SECRET_NOT_CONFIGURED', 'message' => 'Webhook secret WhatsApp belum dikonfigurasi.']], 403);
+        }
 
-            if ($providedSecret === '' || ! hash_equals((string) $channelCfg->webhook_secret, $providedSecret)) {
-                return response()->json(['success' => false, 'error' => ['code' => 'INVALID_WEBHOOK_SECRET', 'message' => 'Webhook secret tidak valid.']], 401);
-            }
+        $providedSecret = (string) ($request->header('X-Webhook-Secret') ?: $request->post('secret', ''));
+
+        if ($providedSecret === '' || ! hash_equals((string) $channelCfg->webhook_secret, $providedSecret)) {
+            return response()->json(['success' => false, 'error' => ['code' => 'INVALID_WEBHOOK_SECRET', 'message' => 'Webhook secret tidak valid.']], 401);
         }
 
         $rawSender = trim((string) (

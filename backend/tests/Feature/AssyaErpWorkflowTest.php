@@ -3349,4 +3349,71 @@ class AssyaErpWorkflowTest extends TestCase
             'recommendation' => 'Pantau suhu sore hari',
         ])->assertStatus(201);
     }
+
+    public function test_route_token_hashing_signed_media_and_whatsapp_webhook_hardening(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $ownerToken = $this->loginAs('admin@assya.id');
+        $headers = ['Authorization' => "Bearer {$ownerToken}"];
+
+        $custId = DB::table('customers')->value('id');
+        $subId = DB::table('customer_sub_accounts')->value('id');
+
+        // 1. WhatsApp webhook rejects unconfigured secret (403) and rejects ?secret= query fallback (401)
+        $this->postJson('/api/v1/public/webhooks/whatsapp/assya-clinic', [
+            'sender' => '628111222333',
+            'message' => 'YA',
+        ])->assertStatus(403);
+
+        $this->withHeaders($headers)->putJson('/api/v1/messaging-channels', [
+            'channel' => 'WHATSAPP',
+            'providerName' => 'Fonnte',
+            'apiKeyOrConfig' => json_encode(['webhookUrl' => 'https://wa.assya.test/send', 'apiKey' => 'wa-tok']),
+            'webhookSecret' => 'strict-secret-2026',
+            'isActive' => true,
+        ])->assertOk();
+
+        $this->postJson('/api/v1/public/webhooks/whatsapp/assya-clinic?secret=strict-secret-2026', [
+            'sender' => '628111222333',
+            'message' => 'YA',
+        ])->assertStatus(401);
+
+        // 2. Portal access token is stored hashed (SHA-256) and ?token= query dashboard fallback is blocked (401)
+        $issued = $this->withHeaders($headers)->postJson("/api/v1/customers/{$custId}/portal-access")->assertOk();
+        $plainToken = $issued->json('data.accessToken');
+        $this->assertNotEmpty($plainToken);
+
+        $storedToken = DB::table('customers')->where('id', $custId)->value('portal_access_token');
+        $this->assertSame(hash('sha256', $plainToken), $storedToken);
+        $this->assertNotSame($plainToken, $storedToken);
+
+        $this->getJson('/api/v1/public/owner-portal/assya-clinic/dashboard?token=' . urlencode($plainToken))
+            ->assertStatus(401);
+
+        $portalJwt = $this->postJson('/api/v1/public/owner-portal/assya-clinic/auth', [
+            'accessToken' => $plainToken,
+        ])->assertOk()->json('data.portalToken');
+        $this->withHeader('Authorization', "Bearer {$portalJwt}")
+            ->getJson('/api/v1/public/owner-portal/assya-clinic/dashboard')
+            ->assertOk();
+
+        // 3. Sensitive clinical attachments return signed URLs and reject unsigned/tampered direct access
+        Storage::fake('public');
+        $labFile = UploadedFile::fake()->image('xray-thorax.jpg', 200, 200);
+        $attRes = $this->withHeaders($headers)->post("/api/v1/patients/{$subId}/attachments", [
+            'category' => 'RADIOLOGY',
+            'title' => 'X-Ray Thorax',
+            'file' => $labFile,
+        ])->assertCreated();
+
+        $signedUrl = (string) $attRes->json('data.fileUrl');
+        $this->assertStringContainsString('/storage/medical-attachments/', $signedUrl);
+        $this->assertStringContainsString('expires=', $signedUrl);
+        $this->assertStringContainsString('signature=', $signedUrl);
+
+        $unsignedPath = explode('?', $signedUrl, 2)[0];
+        $this->get($unsignedPath)->assertStatus(403);
+        $this->get($unsignedPath . '?expires=9999999999&signature=tampered')->assertStatus(403);
+        $this->get($signedUrl)->assertOk();
+    }
 }

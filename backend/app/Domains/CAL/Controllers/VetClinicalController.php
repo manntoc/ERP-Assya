@@ -446,7 +446,7 @@ class VetClinicalController extends Controller
                 'id' => $r->id,
                 'category' => $r->category,
                 'title' => $r->title,
-                'fileUrl' => $r->file_url,
+                'fileUrl' => MediaStorageService::signStorageUrl($r->file_url),
                 'storageDriver' => $r->storage_driver,
                 'mimeType' => $r->mime_type,
                 'fileSizeBytes' => $r->file_size_bytes !== null ? (int) $r->file_size_bytes : null,
@@ -533,7 +533,7 @@ class VetClinicalController extends Controller
             'success' => true,
             'data' => [
                 'id' => $id,
-                'fileUrl' => $stored['url'],
+                'fileUrl' => MediaStorageService::signStorageUrl($stored['url']),
                 'storageDriver' => $stored['driver'],
             ],
         ], 201);

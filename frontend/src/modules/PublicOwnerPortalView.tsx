@@ -165,11 +165,10 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const loadDashboardWithToken = async (jwtOrNull: string | null, magicToken?: string | null) => {
-    const qs = magicToken ? `?token=${encodeURIComponent(magicToken)}` : '';
+  const loadDashboardWithToken = async (jwtOrNull: string | null) => {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (jwtOrNull) headers.Authorization = `Bearer ${jwtOrNull}`;
-    const res = await fetch(`/api/v1/public/owner-portal/${encodeURIComponent(slug)}/dashboard${qs}`, { headers });
+    const res = await fetch(`/api/v1/public/owner-portal/${encodeURIComponent(slug)}/dashboard`, { headers });
     const json = await res.json().catch(() => ({}));
     if (!res.ok || !json?.data) {
       throw new Error(json?.error?.message || 'Sesi portal berakhir.');
@@ -207,6 +206,7 @@ export const PublicOwnerPortalView: React.FC<PublicOwnerPortalViewProps> = ({ sl
             const tok = authJson.data.portalToken as string;
             window.sessionStorage.setItem(`${PORTAL_TOKEN_KEY}_${slug}`, tok);
             setPortalJwt(tok);
+            window.history.replaceState(null, '', `#/Portal/${encodeURIComponent(slug)}`);
             await loadDashboardWithToken(tok);
             return;
           }

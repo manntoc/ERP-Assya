@@ -33,6 +33,7 @@ import { MaskedCostCell } from '../components/MaskedCostCell';
 import { StatusPill } from '../components/StatusPill';
 import { api } from '../services/api';
 import { getProductSubmoduleSegment, setHashRoute, type ParsedRoute } from '../utils/deepLink';
+import { encodeRouteId } from '../utils/routeId';
 import { convertToProductBaseQty, formatStockQty, getCompatibleUnits } from '../utils/unitConversion';
 import { useRealtimePoll } from '../utils/realtimeSync';
 
@@ -296,14 +297,15 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
     setRestockOverview(res);
     setRestockOverviewTab(targetTab);
     if (syncUrl) {
-      setHashRoute(targetTab === 'overview' ? `/Product/Restock/Overview/${restockId}` : `/Product/Restock/Overview/${restockId}?tab=${targetTab}`);
+      const encodedId = encodeRouteId(restockId);
+      setHashRoute(targetTab === 'overview' ? `/Product/Restock/Overview/${encodedId}` : `/Product/Restock/Overview/${encodedId}?tab=${targetTab}`);
     }
   };
 
   const openSupplierOverview = async (sup: SupplierRow, syncUrl = true) => {
     setSelectedSupplier(sup);
     if (syncUrl) {
-      setHashRoute(`/Product/Supplier/Overview/${sup.id}`);
+      setHashRoute(`/Product/Supplier/Overview/${encodeRouteId(sup.id)}`);
     }
     if (!liveConnected) return;
     const notes = await api.get<ProductNoteRow[]>(`/product-notes?entityType=SUPPLIER&entityId=${sup.id}`);
@@ -321,7 +323,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
   const openProductOverview = (prodId: string, ovTab: OverviewTab = 'overview') => {
     setSelectedProductId(prodId);
     setOverviewTab(ovTab);
-    setHashRoute(ovTab === 'overview' ? `/Product/Overview/${prodId}` : `/Product/Overview/${prodId}?tab=${ovTab}`);
+    const encodedId = encodeRouteId(prodId);
+    setHashRoute(ovTab === 'overview' ? `/Product/Overview/${encodedId}` : `/Product/Overview/${encodedId}?tab=${ovTab}`);
   };
 
   const openRestockWizard = async () => {
@@ -821,7 +824,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
               <button type="button" onClick={() => { setSelectedProductId(null); setHashRoute('/Product/List'); }} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><ArrowLeft className="h-3.5 w-3.5" /> Daftar Produk</button>
               <div>
                 <h2 className="text-lg font-bold">{selectedProduct.name}</h2>
-                <div className="text-xs text-slate-500">SKU: {selectedProduct.sku} • {selectedProduct.categoryName}{selectedProduct.supplierName ? ` • Suplier: ${selectedProduct.supplierName}` : ''} • URL: <span className="font-mono text-teal-700">#/Product/Overview/{selectedProduct.id}</span></div>
+                <div className="text-xs text-slate-500">SKU: {selectedProduct.sku} • {selectedProduct.categoryName}{selectedProduct.supplierName ? ` • Suplier: ${selectedProduct.supplierName}` : ''} • URL: <span className="font-mono text-teal-700">#/Product/Overview/{encodeRouteId(selectedProduct.id)}</span></div>
               </div>
               <StatusPill status={selectedProduct.status} />
             </div>
@@ -1145,7 +1148,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-4" style={{ borderColor: 'var(--border-default)' }}>
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => { setRestockOverview(null); setHashRoute('/Product/Restock'); }} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold"><ArrowLeft className="h-3.5 w-3.5" /> Kembali</button>
-              <div><h2 className="text-lg font-bold">{restockOverview.order.restock_number} ({restockOverview.order.reason_type})</h2><div className="text-xs text-slate-500">{restockOverview.order.location_name} • Suplier: {restockOverview.order.supplier_name || '-'} • Kurir: {restockOverview.order.delivery_agent_name || '-'} {restockOverview.order.tracking_number ? `(${restockOverview.order.tracking_number})` : ''} • URL: <span className="font-mono text-teal-700">#/Product/Restock/Overview/{restockOverview.order.id}</span></div></div>
+              <div><h2 className="text-lg font-bold">{restockOverview.order.restock_number} ({restockOverview.order.reason_type})</h2><div className="text-xs text-slate-500">{restockOverview.order.location_name} • Suplier: {restockOverview.order.supplier_name || '-'} • Kurir: {restockOverview.order.delivery_agent_name || '-'} {restockOverview.order.tracking_number ? `(${restockOverview.order.tracking_number})` : ''} • URL: <span className="font-mono text-teal-700">#/Product/Restock/Overview/{encodeRouteId(restockOverview.order.id)}</span></div></div>
               <StatusPill status={restockOverview.order.status} />
             </div>
             {restockOverview.order.status !== 'RECEIVED' && restockOverview.order.status !== 'CANCELLED' && (
@@ -1154,7 +1157,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
           </div>
           <div className="inline-flex flex-wrap rounded-xl border bg-white p-1 text-xs font-semibold">
             {([['overview', 'Gambaran'], ['notes', 'Catatan'], ['history', 'Histori']] as const).map(([k, lbl]) => (
-              <button key={k} type="button" onClick={() => { setRestockOverviewTab(k); setHashRoute(k === 'overview' ? `/Product/Restock/Overview/${restockOverview.order.id}` : `/Product/Restock/Overview/${restockOverview.order.id}?tab=${k}`); }} className="rounded-lg px-3 py-1.5" style={restockOverviewTab === k ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : undefined}>{lbl}</button>
+              <button key={k} type="button" onClick={() => { setRestockOverviewTab(k); const encodedId = encodeRouteId(restockOverview.order.id); setHashRoute(k === 'overview' ? `/Product/Restock/Overview/${encodedId}` : `/Product/Restock/Overview/${encodedId}?tab=${k}`); }} className="rounded-lg px-3 py-1.5" style={restockOverviewTab === k ? { backgroundColor: 'var(--brand-primary)', color: '#FFF' } : undefined}>{lbl}</button>
             ))}
           </div>
           {restockOverviewTab === 'overview' && (
@@ -1237,7 +1240,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ products, locations,
           <div className="flex items-center justify-between rounded-2xl border bg-white p-4">
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => { setSelectedSupplier(null); setHashRoute('/Product/Supplier'); }} className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold"><ArrowLeft className="h-3.5 w-3.5" /> Daftar Suplier</button>
-              <div><h2 className="text-lg font-bold">{selectedSupplier.name}</h2><div className="text-xs text-slate-500">{selectedSupplier.phone || '-'} • {selectedSupplier.email || '-'} • {selectedSupplier.address || '-'} • URL: <span className="font-mono text-teal-700">#/Product/Supplier/Overview/{selectedSupplier.id}</span></div></div>
+              <div><h2 className="text-lg font-bold">{selectedSupplier.name}</h2><div className="text-xs text-slate-500">{selectedSupplier.phone || '-'} • {selectedSupplier.email || '-'} • {selectedSupplier.address || '-'} • URL: <span className="font-mono text-teal-700">#/Product/Supplier/Overview/{encodeRouteId(selectedSupplier.id)}</span></div></div>
             </div>
             <StatusPill status={selectedSupplier.status || 'ACTIVE'} />
           </div>

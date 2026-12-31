@@ -66,6 +66,7 @@ import { convertToProductBaseQty, formatProductOptionLabel, formatStockQty, getC
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
 import { api } from '../services/api';
 import { setHashRoute, type ParsedRoute } from '../utils/deepLink';
+import { encodeRouteId } from '../utils/routeId';
 import { useRealtimePoll } from '../utils/realtimeSync';
 import { formatHistoryEntry } from '../utils/historyFormat';
 
@@ -459,7 +460,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     setAlertFlagsInput(res.booking.inpatientAlertFlags ?? '');
     setCostCeilingInput(res.booking.estimatedCostCeiling != null ? String(res.booking.estimatedCostCeiling) : '');
     if (syncUrl) {
-      setHashRoute(targetTab === 'overview' ? `/Calendar/bookingOverview/${appointmentId}` : `/Calendar/bookingOverview/${appointmentId}?tab=${targetTab}`);
+      const encodedId = encodeRouteId(appointmentId);
+      setHashRoute(targetTab === 'overview' ? `/Calendar/bookingOverview/${encodedId}` : `/Calendar/bookingOverview/${encodedId}?tab=${targetTab}`);
     }
   };
 
@@ -484,7 +486,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const goOvTab = (next: OverviewTab) => {
     setOvTab(next);
     if (overviewData) {
-      setHashRoute(next === 'overview' ? `/Calendar/bookingOverview/${overviewData.booking.id}` : `/Calendar/bookingOverview/${overviewData.booking.id}?tab=${next}`);
+      const encodedId = encodeRouteId(overviewData.booking.id);
+      setHashRoute(next === 'overview' ? `/Calendar/bookingOverview/${encodedId}` : `/Calendar/bookingOverview/${encodedId}?tab=${next}`);
     }
   };
 
@@ -1514,7 +1517,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <p className="mt-0.5 text-xs text-slate-500">
                     {overviewData.booking.locationName} • {new Date(overviewData.booking.startAt).toLocaleString('id-ID')} • Dokter Utama: {overviewData.booking.leadDoctorName}
                     {overviewData.booking.visitReason ? ` • Alasan: ${overviewData.booking.visitReason}` : ''} •{' '}
-                    <span className="font-mono text-[11px] text-teal-700" title={`#/Calendar/bookingOverview/${overviewData.booking.id}`}>
+                    <span className="font-mono text-[11px] text-teal-700" title={`#/Calendar/bookingOverview/${encodeRouteId(overviewData.booking.id)}`}>
                       #{overviewData.booking.id.slice(0, 8)}
                     </span>
                   </p>

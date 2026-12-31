@@ -505,7 +505,7 @@ class CustomerController extends Controller
         if ($request->hasFile('image')) {
             try {
                 $stored = $storage->storeUploadedFile($request->file('image'), $ctx['tenantId'], 'customer-cards');
-                $cardPhotoUrl = $stored['url'];
+                $cardPhotoUrl = MediaStorageService::signStorageUrl($stored['url']);
             } catch (\Throwable $e) {
                 return response()->json([
                     'success' => false,
@@ -1086,7 +1086,7 @@ class CustomerController extends Controller
                     $matchedCustId = $existingCustomer->id;
                     $linkedToExisting = true;
                     $recordNumber = $existingCustomer->record_number;
-                    $accessToken = $existingCustomer->portal_access_token;
+                    $accessToken = null;
                     $petsCreated = $this->attachPetsAndHotelFieldsToCustomer($tenant->id, $matchedCustId, $validated);
                 } else {
                     $provisioned = $this->provisionCustomerFromPayload(
@@ -1276,7 +1276,7 @@ class CustomerController extends Controller
 
         if (Schema::hasColumn('customers', 'portal_pin_hash')) {
             $insertCustomer['portal_pin_hash'] = $pinHash;
-            $insertCustomer['portal_access_token'] = $accessToken;
+            $insertCustomer['portal_access_token'] = hash('sha256', $accessToken);
         }
         if (Schema::hasColumn('customers', 'emergency_contact_name')) {
             $insertCustomer['emergency_contact_name'] = $payload['emergencyContactName'] ?? null;

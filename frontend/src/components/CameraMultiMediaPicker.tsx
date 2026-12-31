@@ -318,8 +318,9 @@ export const DailyReportMediaGallery: React.FC<{
   return (
     <div className="flex flex-wrap gap-1.5 pt-1">
       {items.map((m, idx) => {
-        const isImg = m.mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(m.url);
-        const isVid = m.mimeType.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(m.url);
+        const cleanUrl = m.url.split('?')[0];
+        const isImg = m.mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(cleanUrl);
+        const isVid = m.mimeType.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(cleanUrl);
         if (isImg) {
           return (
             <a key={`${m.url}-${idx}`} href={m.url} target="_blank" rel="noreferrer" title={m.name} className={`block ${sizeClass} overflow-hidden rounded-lg border bg-slate-50 shrink-0 hover:opacity-90`}>

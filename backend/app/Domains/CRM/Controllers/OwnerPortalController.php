@@ -7,6 +7,7 @@ use App\Domains\CAL\Controllers\VetClinicalController;
 use App\Domains\CRM\Services\CustomerLookupService;
 use App\Domains\IAM\Services\AuditLogger;
 use App\Domains\IAM\Services\JwtService;
+use App\Domains\INT\Services\MediaStorageService;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -47,7 +48,7 @@ class OwnerPortalController extends Controller
 
         DB::table('customers')->where('id', $customer->id)->update([
             'portal_pin_hash' => Hash::make($plainPin),
-            'portal_access_token' => $accessToken,
+            'portal_access_token' => hash('sha256', $accessToken),
             'updated_at' => now(),
         ]);
 
@@ -117,10 +118,11 @@ class OwnerPortalController extends Controller
 
         $customer = null;
         if (! empty($validated['accessToken'])) {
+            $tokenHash = hash('sha256', trim($validated['accessToken']));
             $customer = DB::table('customers')
                 ->where('tenant_id', $tenant->id)
                 ->whereNull('deleted_at')
-                ->where('portal_access_token', trim($validated['accessToken']))
+                ->where('portal_access_token', $tokenHash)
                 ->first();
         } elseif (! empty($validated['contact']) && ! empty($validated['secret'])) {
             $customer = CustomerLookupService::verifyCustomerByContactAndSecret(
@@ -247,7 +249,7 @@ class OwnerPortalController extends Controller
                     'id' => $a->id,
                     'category' => $a->category,
                     'title' => $a->title,
-                    'fileUrl' => $a->file_url,
+                    'fileUrl' => MediaStorageService::signStorageUrl($a->file_url),
                     'resultSummary' => $a->result_summary,
                     'createdAt' => (string) $a->created_at,
                 ]);
@@ -288,7 +290,7 @@ class OwnerPortalController extends Controller
                         'formattedClosing' => $formatted['formattedClosing'],
                         'formattedText' => $formatted['formattedText'],
                         'aiModelUsed' => $formatted['aiModelUsed'],
-                        'photoUrl' => $r->photo_url,
+                        'photoUrl' => MediaStorageService::signStorageUrl($r->photo_url),
                         'mediaItems' => InpatientCareController::normalizeDailyMediaItems($r),
                         'sentViaWhatsapp' => (bool) $r->sent_via_whatsapp,
                         'authorName' => $r->st_first ? trim("{$r->st_first} {$r->st_last}") : 'Tim Medis',
@@ -434,15 +436,6 @@ class OwnerPortalController extends Controller
             } catch (\Throwable) {
                 return null;
             }
-        }
-
-        $magic = trim((string) $request->query('token', ''));
-        if ($magic !== '') {
-            return DB::table('customers')
-                ->where('tenant_id', $tenantId)
-                ->whereNull('deleted_at')
-                ->where('portal_access_token', $magic)
-                ->value('id');
         }
 
         return null;

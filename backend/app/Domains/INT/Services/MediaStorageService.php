@@ -13,6 +13,56 @@ use RuntimeException;
  */
 class MediaStorageService
 {
+    private const SENSITIVE_FOLDERS = ['customer-cards', 'medical-attachments', 'inpatient-daily'];
+
+    public static function isSensitiveStoragePath(string $relPath): bool
+    {
+        $clean = ltrim(str_replace('\\', '/', $relPath), '/');
+        foreach (self::SENSITIVE_FOLDERS as $folder) {
+            if ($clean === $folder || str_starts_with($clean, $folder . '/')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static function signStorageUrl(?string $rawUrl, int $ttlMinutes = 120): ?string
+    {
+        if ($rawUrl === null || $rawUrl === '') {
+            return $rawUrl;
+        }
+        $baseUrl = explode('?', $rawUrl, 2)[0];
+        if (! str_starts_with($baseUrl, '/storage/')) {
+            return $rawUrl;
+        }
+        $relPath = ltrim(substr($baseUrl, strlen('/storage/')), '/');
+        if (! self::isSensitiveStoragePath($relPath)) {
+            return $rawUrl;
+        }
+        $expires = time() + ($ttlMinutes * 60);
+        $sig = self::computeStorageSignature($relPath, $expires);
+        return "/storage/{$relPath}?expires={$expires}&signature={$sig}";
+    }
+
+    public static function verifySignedStoragePath(string $relPath, ?string $expiresRaw, ?string $signature): bool
+    {
+        $clean = ltrim(str_replace('\\', '/', $relPath), '/');
+        if ($expiresRaw === null || $signature === null || ! ctype_digit($expiresRaw)) {
+            return false;
+        }
+        $expires = (int) $expiresRaw;
+        if ($expires < time()) {
+            return false;
+        }
+        $expected = self::computeStorageSignature($clean, $expires);
+        return hash_equals($expected, $signature);
+    }
+
+    private static function computeStorageSignature(string $relPath, int $expires): string
+    {
+        $secret = (string) (config('app.key') ?: 'assya-media-signing-key');
+        return hash_hmac('sha256', "{$relPath}|{$expires}", $secret);
+    }
     /**
      * Store an uploaded file using the tenant's active storage driver.
      *

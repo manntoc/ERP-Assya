@@ -146,7 +146,7 @@ const escHtml = (s: string | null | undefined) =>
 const isImageAttachment = (att: { fileUrl: string; mimeType?: string | null; category?: string }) => {
   if (att.mimeType && att.mimeType.startsWith('image/')) return true;
   if (att.category === 'PHOTO') return true;
-  return /\.(png|jpe?g|webp|gif|svg)$/i.test(att.fileUrl);
+  return /\.(png|jpe?g|webp|gif|svg)$/i.test(att.fileUrl.split('?')[0]);
 };
 
 export const BookingExportModal: React.FC<BookingExportModalProps> = ({

@@ -430,7 +430,7 @@ class InpatientCareController extends Controller
                     return null;
                 }
                 return [
-                    'url' => (string) $item['url'],
+                    'url' => (string) MediaStorageService::signStorageUrl((string) $item['url']),
                     'name' => (string) ($item['name'] ?? 'Lampiran'),
                     'mimeType' => (string) ($item['mimeType'] ?? 'image/jpeg'),
                     'sizeBytes' => (int) ($item['sizeBytes'] ?? 0),
@@ -439,7 +439,7 @@ class InpatientCareController extends Controller
         }
         if (! empty($row->photo_url)) {
             return [[
-                'url' => (string) $row->photo_url,
+                'url' => (string) MediaStorageService::signStorageUrl((string) $row->photo_url),
                 'name' => 'Foto Kondisi',
                 'mimeType' => 'image/jpeg',
                 'sizeBytes' => 0,
@@ -516,7 +516,7 @@ class InpatientCareController extends Controller
                     'formattedText' => $formatted['formattedText'],
                     'aiModelUsed' => $formatted['aiModelUsed'],
                     'aiTokensUsed' => $formatted['aiTokensUsed'],
-                    'photoUrl' => $r->photo_url,
+                    'photoUrl' => MediaStorageService::signStorageUrl($r->photo_url),
                     'mediaItems' => self::normalizeDailyMediaItems($r),
                     'sentViaWhatsapp' => (bool) $r->sent_via_whatsapp,
                     'authorName' => $r->st_first ? trim("{$r->st_first} {$r->st_last}") : 'Tim Medis',
@@ -644,13 +644,18 @@ class InpatientCareController extends Controller
                 $lines[] = "- Catatan Dokter: {$validated['summaryText']}";
             }
             if (! empty($mediaItems)) {
-                if (count($mediaItems) === 1) {
-                    $lines[] = "- Foto/Lampiran kondisi: {$mediaItems[0]['url']}";
+                $signedUrls = array_map(
+                    fn ($m) => MediaStorageService::signStorageUrl((string) $m['url']) ?: (string) $m['url'],
+                    $mediaItems
+                );
+                if (count($signedUrls) === 1) {
+                    $lines[] = "- Foto/Lampiran kondisi: {$signedUrls[0]}";
                 } else {
-                    $lines[] = '- Foto/Lampiran kondisi (' . count($mediaItems) . ' file): ' . implode(' | ', array_column($mediaItems, 'url'));
+                    $lines[] = '- Foto/Lampiran kondisi (' . count($signedUrls) . ' file): ' . implode(' | ', $signedUrls);
                 }
             } elseif ($photoUrl) {
-                $lines[] = "- Foto kondisi: {$photoUrl}";
+                $signedPhoto = MediaStorageService::signStorageUrl($photoUrl) ?: $photoUrl;
+                $lines[] = "- Foto kondisi: {$signedPhoto}";
             }
             if ($includeBill) {
                 $svcSum = (float) DB::table('appointment_services')->where('appointment_id', $appt->id)->sum('unit_price');

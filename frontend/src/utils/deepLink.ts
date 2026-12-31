@@ -1,4 +1,5 @@
 import type { NavModuleKey } from '../types/erp';
+import { decodeRouteId } from './routeId';
 
 export interface ParsedRoute {
   nav: NavModuleKey;
@@ -78,7 +79,7 @@ export function parseHashRoute(hashStr = typeof window !== 'undefined' ? window.
       return { nav: 'calendar', subTab: 'patientQueue', subSection: lane };
     }
     if (sub === 'bookingoverview' && parts[2]) {
-      return { nav: 'calendar', subTab: 'patientQueue', subSection: 'BOOKING_OVERVIEW', entityId: parts[2], detailTab };
+      return { nav: 'calendar', subTab: 'patientQueue', subSection: 'BOOKING_OVERVIEW', entityId: decodeRouteId(parts[2]), detailTab };
     }
     if (sub === 'waitlist') return { nav: 'calendar', subTab: 'waitlist' };
     if (sub === 'wardboard') return { nav: 'calendar', subTab: 'wardBoard' };
@@ -91,13 +92,13 @@ export function parseHashRoute(hashStr = typeof window !== 'undefined' ? window.
     const seg1 = (parts[1] || 'list').toLowerCase();
     const seg2 = (parts[2] || '').toLowerCase();
     if (seg1 === 'overview' && parts[2]) {
-      return { nav: 'products', subTab: 'catalog', subSection: 'PRODUCT_OVERVIEW', entityId: parts[2], detailTab };
+      return { nav: 'products', subTab: 'catalog', subSection: 'PRODUCT_OVERVIEW', entityId: decodeRouteId(parts[2]), detailTab };
     }
     if (seg1 === 'restock' && seg2 === 'overview' && parts[3]) {
-      return { nav: 'products', subTab: 'restock', subSection: 'RESTOCK_OVERVIEW', entityId: parts[3], detailTab };
+      return { nav: 'products', subTab: 'restock', subSection: 'RESTOCK_OVERVIEW', entityId: decodeRouteId(parts[3]), detailTab };
     }
     if (seg1 === 'supplier' && seg2 === 'overview' && parts[3]) {
-      return { nav: 'products', subTab: 'suppliers', subSection: 'SUPPLIER_OVERVIEW', entityId: parts[3], detailTab };
+      return { nav: 'products', subTab: 'suppliers', subSection: 'SUPPLIER_OVERVIEW', entityId: decodeRouteId(parts[3]), detailTab };
     }
     return { nav: 'products', subTab: SEGMENT_TO_PROD_TAB[seg1] || 'catalog' };
   }
